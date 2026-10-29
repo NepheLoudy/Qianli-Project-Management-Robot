@@ -112,7 +112,10 @@ async function testProcess() {
   console.log('# processMessageEvent 帖子记录');
 
   reset();
-  let r = await kw.processMessageEvent(textEvent('m1', '今天食堂真难吃'));
+  // 应用消息跳过（2026-10-30 审查批：防机器人播报卡被记入发言表/应用间互答，同 autoReplyService 口径）
+  let r = await kw.processMessageEvent({ ...textEvent('m_app', '#步兵 机器人播报卡'), sender: { sender_type: 'app', sender_id: { open_id: 'ou_app' } } });
+  assert('应用消息跳过不记录', r.skipped === true && r.reason === '应用消息跳过');
+  r = await kw.processMessageEvent(textEvent('m1', '今天食堂真难吃'));
   assert('普通闲聊跳过不记录', r.skipped === true && captured.records.length === 0);
 
   reset();

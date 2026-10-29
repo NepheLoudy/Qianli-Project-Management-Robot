@@ -320,6 +320,11 @@ async function processMessageEvent(event) {
     console.warn('[关键词监听] 话题清单为空，兜底回全量记录模式——请检查 keywords.json');
   }
 
+  // 其他应用/机器人发出的消息不触发（防机器人播报卡被记入论坛/全部发言表、应用间互答；同 autoReplyService 口径）
+  if (event.sender?.sender_type === 'app') {
+    return { skipped: true, reason: '应用消息跳过' };
+  }
+
   const message = event.message;
   if (!message) {
     return { skipped: true, reason: '无消息内容' };

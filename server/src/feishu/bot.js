@@ -342,7 +342,7 @@ function buildDDLReportCard(overdueProjects, urgentProjects, weekProjects, quote
       const when = t.daysLeft < 0 ? `🔴 已超理想结单时间 ${Math.abs(t.daysLeft)} 天` : t.daysLeft === 0 ? '🟠 今天到达理想结单时间' : `🟠 ${t.daysLeft}天后到达理想结单时间`;
       const date = t.deadlineFormatted ? `（📅 ${t.deadlineFormatted}）` : '';
       const code = t.code ? `「${t.code}」` : '';
-      return `🎫 👤 ${t.handlerName} ${code}**${sanitizeCardText(t.title)}** - ${when}${date}`;
+      return `🎫 👤 ${sanitizeCardText(t.handlerName)} ${code}**${sanitizeCardText(t.title)}** - ${when}${date}`;
     });
     elements.push({ tag: 'markdown', content: lines.join('\n') });
   }
@@ -357,7 +357,7 @@ function buildDDLReportCard(overdueProjects, urgentProjects, weekProjects, quote
     const lines = buckets.week.map(t => {
       const date = t.deadlineFormatted ? `（📅 ${t.deadlineFormatted}）` : '';
       const code = t.code ? `「${t.code}」` : '';
-      return `🎫 👤 ${t.handlerName} ${code}**${sanitizeCardText(t.title)}** - ${t.daysLeft}天后到达理想结单时间${date}`;
+      return `🎫 👤 ${sanitizeCardText(t.handlerName)} ${code}**${sanitizeCardText(t.title)}** - ${t.daysLeft}天后到达理想结单时间${date}`;
     });
     elements.push({ tag: 'markdown', content: lines.join('\n') });
   }
@@ -372,7 +372,7 @@ function buildDDLReportCard(overdueProjects, urgentProjects, weekProjects, quote
       content: `**⏳ 等回执待结单（${waitingCount}个）**`,
     });
     const waitingLines = (buckets.waiting || []).map(t => {
-      const who = t.handlerName ? `👤 ${t.handlerName}` : '👤（无负责人）';
+      const who = t.handlerName ? `👤 ${sanitizeCardText(t.handlerName)}` : '👤（无负责人）';
       const code = t.code ? `「${t.code}」` : '';
       const detail = t.deadlineFormatted
         ? (t.daysLeft !== null && t.daysLeft < 0 ? `🔴 已超理想结单时间（📅 ${t.deadlineFormatted}）` : `📅 ${t.deadlineFormatted}（${t.daysLeft}天后）`)
