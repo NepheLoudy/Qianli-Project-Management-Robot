@@ -38,9 +38,17 @@ function matchNodeAny(nodeValue, values) {
 // 无人接单分桶阈值：与 ticket-bot 超时检查/unclosedService 主链路对齐（6h）
 const UNCLAIMED_MIN_AGE_MS = 6 * 60 * 60 * 1000;
 
-// 已指派待确认分桶阈值：对齐 ticket-bot 确认追问（ASSIGN_NUDGE_HOURS，默认 24h）——
-// 私聊追问过一轮还没确认的，次日 DDL 公开曝光。两仓阈值需同步
-const UNCONFIRMED_MIN_AGE_MS = Number(process.env.TICKET_ASSIGN_NUDGE_HOURS || 24) * 60 * 60 * 1000;
+// 已指派待确认分桶阈值（2026-11-05 全量审查 P2 收口单一真相源）：真相源=ticket-bot
+// （ASSIGN_NUDGE_HOURS）——主路径经 unclosed-by-group API 增量回传的 unconfirmedHours
+// 优先；降级直读链路取不到 API 值时回落 env（先读与 ticket-bot 同名键，再回落历史
+// 键 TICKET_ASSIGN_NUDGE_HOURS 保持兼容），不再两仓各自独立读键静默漂移
+let apiUnconfirmedHours = null;
+function unconfirmedMinAgeMs() {
+  const h = apiUnconfirmedHours != null
+    ? apiUnconfirmedHours
+    : Number(process.env.ASSIGN_NUDGE_HOURS || process.env.TICKET_ASSIGN_NUDGE_HOURS || 24);
+  return h * 60 * 60 * 1000;
+}
 
 /**
  * 获取未结单/无人接单工单分桶（ticket-bot 不可用时的降级直读链路）
@@ -98,7 +106,7 @@ async function getUnclosedBuckets() {
           matchNodeAny(nodeValue, [assignAcceptValue])
         ) {
           const createdMs = getCreatedMs(fields);
-          if (createdMs && nowMs - createdMs >= UNCONFIRMED_MIN_AGE_MS) {
+          if (createdMs && nowMs - createdMs >= unconfirmedMinAgeMs()) {
             const display = getTicketDisplay(fields, record.record_id);
             const groups = routeField ? fields[routeField] : null;
             unconfirmed.push({
@@ -212,10 +220,18 @@ async function getGroupedBuckets() {
   });
   if (!res.ok) throw new Error(`ticket-bot API HTTP ${res.status}`);
   const data = await res.json();
+  // 单一真相源接线（2026-11-05）：API 增量回传的 unconfirmedHours 供降级直读链路复用
+  if (data && typeof data.unconfirmedHours === 'number' && data.unconfirmedHours > 0) {
+    apiUnconfirmedHours = data.unconfirmedHours;
+  }
   return data.result || {};
 }
 
 module.exports = {
   getUnclosedBuckets,
   getGroupedBuckets,
+  // 测试钩子：unconfirmed 阈值真相源优先级（API 回传值 > ASSIGN_NUDGE_HOURS >
+  // TICKET_ASSIGN_NUDGE_HOURS > 24h 默认），见上方注释
+  unconfirmedMinAgeMs,
+  _setApiUnconfirmedHours: (h) => { apiUnconfirmedHours = typeof h === 'number' && h > 0 ? h : null; },
 };
