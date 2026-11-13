@@ -97,7 +97,7 @@
   - 群里 @机器人：先查「@触发回答」表，未命中回落「关键词回答」表；两表都没命中才回默认欢迎语（审批群的 `/approval-*` 指令路由不受影响）。**值日管辖群例外**：@消息先经值日分支——看板触发词（带不带 `/` 均可）出看板、@+纯图片静默吞掉、关键词命中照常回答，其余回策略下发的引导语（基础指令关闭，不会到欢迎语）；**非管辖群**里 @ 值日指令回「请到值日专用群或私信办理」提示；管辖群与规则由 duty-bot `GET /api/duty/policy` 下发（断联时按本仓 `DUTY_CHAT_ID` 兜底；groupChatIds 空=不限制，与 duty-bot 判定口径一致）
   - 私聊：**不返回回答内容**——命中任一表只回「⚠️ 关键词自动回复仅面向群聊开放，请在群里 @我 使用。」；没命中仍是欢迎语（私聊指令白名单不受影响）
 - 指令/接口：`/autoreply` 分两段查看两张表（含概率）；`GET /api/autoreplies/config` 读「关键词回答」表、`GET /api/autoreplies/mention-config` 读「@触发回答」表；`/keywords` 仍只管原监听插件
-- 定制窗口（顶层 AGENTS「机器人后端定制窗口」）：`GET /api/autoreplies/rules?table=group|mention` 读当前生效规则（`.local.json` 优先）；`POST /api/autoreplies/rules`（`{table, rule:{keywords:[], answersText:"每行一条 回答|权重"}}`）新增/更新——写入不再做值日域保留词校验（2026-09-13 口径：值日助手仅 @ 与私聊触发、未@关键词回答全群统一，无撞车面）；`POST /api/autoreplies/rules/delete`（`{table, keywords:[]}`）删除；`POST /api/autoreplies/enabled`（`{table, enabled}`）启停整表。**改动写 NAS `.local.json` 即时生效**；`npm run push` 会用本地版本覆盖该文件，持久批量编辑仍以本地 `关键词回答表.xlsx` 为准（运维台「定制中心」已内置这套编辑器）
+- 定制窗口（顶层 AGENTS「机器人后端定制窗口」）：`GET /api/autoreplies/rules?table=group|mention` 读当前生效规则（`.local.json` 优先）；`POST /api/autoreplies/rules`（`{table, rule:{keywords:[], answersText:"每行一条 回答|权重"}}`）新增/更新——写入不再做值日域保留词校验（2026-09-13 口径：值日助手仅 @ 与私聊触发、未@关键词回答全群统一，无撞车面）；`POST /api/autoreplies/rules/delete`（`{table, keywords:[]}`）删除；`POST /api/autoreplies/enabled`（`{table, enabled}`）启停整表。**改动写部署目标 `.local.json` 即时生效**；`npm run push` 会用本地版本覆盖该文件，持久批量编辑仍以本地 `关键词回答表.xlsx` 为准（运维台「定制中心」已内置这套编辑器）
 - 回复方式：引用回复原消息，失败降级为直接发送
 - 防干扰：其他应用/机器人发出的消息（如 webhook 播报卡片）不触发；指令优先于自动回复（审批群 `/approval-*` 照常转发）
 - 属对话回路（用户消息触发的即时应答），不受晚间静默窗口限制
@@ -163,7 +163,7 @@ project-management-robot/
 ├── scripts/
 │   ├── syncAutoReplies.js        # 关键词回答表.xlsx → autoReplies(.Mention).json 转换脚本
 │   └── syncLottery.js            # 抽奖配置表.xlsx → lottery.json 转换脚本（一个工作表=一个指令=一个奖池）
-├── push.js                       # 一键部署脚本（Git + NAS）
+├── push.js                       # 一键部署脚本（Git + 部署目标小电脑）
 ├── auto-deploy.js                # GitHub Actions 时代旧部署脚本（已不用，仅存档）
 └── README.md
 ```
@@ -385,7 +385,7 @@ npm run upload   # 上传发布
 > 默认 `http://localhost:3000/api`。小组件在用户浏览器的飞书文档内嵌页里运行，
 > 发布前必须把 `API_BASE` 改成用户可达的地址（并注意 HTTPS 页面调 HTTP 接口的 mixed-content 限制）。
 
-## 一键部署（Git + NAS）
+## 一键部署（Git + 部署目标小电脑）
 
 修改代码后，在项目根目录运行：
 
@@ -393,7 +393,7 @@ npm run upload   # 上传发布
 node push.js "提交说明"
 ```
 
-脚本会自动完成：`git add` → `commit` → `push` → NAS `git pull` → `pm2 restart`。
+脚本会自动完成：`git add` → `commit` → `push` → 部署目标 `git pull` → `pm2 restart`。
 
 ## API 接口
 
@@ -465,8 +465,11 @@ node server/scripts/stub-test-ddl-zombie.js    # DDL 僵尸确认清理
 node server/scripts/stub-test-meeting-reminder.js     # 会议提醒
 node server/scripts/stub-test-status-fleet.js  # /status 舰队健康快照
 node server/scripts/stub-test-ticket-buckets.js  # 工单分桶·已指派待确认（unconfirmed 降级链路判定/阈值/多人单排除）+ DDL 卡片分栏渲染（📨 已指派待确认/无人接单引导行）——2026-10-15
+node server/scripts/stub-test-quiet-flush.js    # 晚间静默冲刷（积压冲刷竞态回归——2026-10-10 自 ticket-bot 同批移植）
+node server/scripts/stub-test-print-forward.js  # hub 打印指令转发契约（/print-* 转发，mock bot + 捕获 fetch 载荷，不触打印服务）
+node server/scripts/stub-test-unconfirmed-threshold.js  # unconfirmed 阈值单一真相源（API 回传值 > ASSIGN_NUDGE_HOURS > 默认——2026-11-05 全量审查批）
 ```
-九套（`npm test` / push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
+十四套（push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
 
 ### 注意事项
 1. 确保飞书应用已开通相应权限
