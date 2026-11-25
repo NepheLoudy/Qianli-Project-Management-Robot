@@ -468,8 +468,9 @@ node server/scripts/stub-test-ticket-buckets.js  # 工单分桶·已指派待确
 node server/scripts/stub-test-quiet-flush.js    # 晚间静默冲刷（积压冲刷竞态回归——2026-10-10 自 ticket-bot 同批移植）
 node server/scripts/stub-test-print-forward.js  # hub 打印指令转发契约（/print-* 转发，mock bot + 捕获 fetch 载荷，不触打印服务）
 node server/scripts/stub-test-unconfirmed-threshold.js  # unconfirmed 阈值单一真相源（API 回传值 > ASSIGN_NUDGE_HOURS > 默认——2026-11-05 全量审查批）
+node server/scripts/stub-test-plaza-env.js   # plaza 配置纯 env fail-closed（2026-11-25 审查批）
 ```
-十四套（push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
+十五套（push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
 
 ### 注意事项
 1. 确保飞书应用已开通相应权限
