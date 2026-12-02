@@ -419,7 +419,7 @@ node push.js "提交说明"
 | `/api/projects` | POST | 创建项目 |
 | `/api/projects/:id` | PUT | 更新项目 |
 | `/api/projects/:id` | DELETE | 删除项目 |
-| `/api/projects/ddl-alerts?days=7` | GET | 获取 DDL 提醒 |
+| `/api/projects/ddl-alerts?days=7` | GET | DDL 看板数据（widget DDLBoard 消费）。2026-12-03 口径对齐播报：died 剔除、pending 单列（行带 `status` 供前端分桶）、随行透出 `priorityScore`（与播报卡同源评分）并按评分降序返回 |
 
 ### 机器人
 | 接口 | 方法 | 说明 |

@@ -42,14 +42,18 @@ const DDLBoard: React.FC = () => {
     }
   };
 
-  const getUrgencyBadge = (daysLeft: number) => {
+  const getUrgencyBadge = (daysLeft: number, status?: string) => {
+    // 意外暂停（pending）不参与倒计时分桶，与播报卡「⏸️ 意外暂停项目」分栏同口径
+    if (status === 'pending') {
+      return <span className="badge">⏸️ 暂停中</span>;
+    }
     if (daysLeft < 0) {
       return <span className="badge badge-urgent">已逾期</span>;
     }
     if (daysLeft <= 2) {
       return <span className="badge badge-high">紧急</span>;
     }
-    if (daysLeft <= 5) {
+    if (daysLeft <= 7) {
       return <span className="badge badge-medium">临近</span>;
     }
     return <span className="badge badge-low">正常</span>;
@@ -64,8 +68,10 @@ const DDLBoard: React.FC = () => {
     return map[priority] || priority;
   };
 
-  const urgentCount = alerts.filter(a => a.daysLeft >= 0 && a.daysLeft <= 2).length;
-  const overdueCount = alerts.filter(a => a.daysLeft < 0).length;
+  // 统计口径与播报卡一致：pending（意外暂停）不计入倒计时分桶
+  const activeAlerts = alerts.filter(a => a.status !== 'pending');
+  const urgentCount = activeAlerts.filter(a => a.daysLeft >= 0 && a.daysLeft <= 2).length;
+  const overdueCount = activeAlerts.filter(a => a.daysLeft < 0).length;
 
   return (
     <div>
@@ -107,7 +113,7 @@ const DDLBoard: React.FC = () => {
           </div>
           <div className="stat-card">
             <div className="stat-value text-green">
-              {alerts.filter(a => a.daysLeft > 2).length}
+              {activeAlerts.filter(a => a.daysLeft > 2).length}
             </div>
             <div className="stat-label">正常推进</div>
           </div>
@@ -133,18 +139,23 @@ const DDLBoard: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {alerts
-                .sort((a, b) => a.daysLeft - b.daysLeft)
-                .map(alert => (
+              {alerts.map(alert => (
                   <tr key={alert.projectId}>
                     <td>{alert.projectName}</td>
                     <td>{alert.ownerName}</td>
                     <td>{dayjs(alert.ddl).format('YYYY-MM-DD')}</td>
                     <td className={alert.daysLeft < 0 ? 'text-red' : alert.daysLeft <= 2 ? 'text-orange' : ''}>
-                      {alert.daysLeft >= 0 ? `${alert.daysLeft}天` : `逾期${Math.abs(alert.daysLeft)}天`}
+                      {alert.status === 'pending' ? '—' : alert.daysLeft >= 0 ? `${alert.daysLeft}天` : `逾期${Math.abs(alert.daysLeft)}天`}
                     </td>
-                    <td>{getPriorityText(alert.priority)}</td>
-                    <td>{getUrgencyBadge(alert.daysLeft)}</td>
+                    <td>
+                      {getPriorityText(alert.priority)}
+                      {alert.priorityScore !== undefined && (
+                        <span className="text-sm text-gray" style={{ marginLeft: 4 }}>
+                          ({alert.priorityScore}分)
+                        </span>
+                      )}
+                    </td>
+                    <td>{getUrgencyBadge(alert.daysLeft, alert.status)}</td>
                   </tr>
                 ))}
             </tbody>
@@ -152,12 +163,13 @@ const DDLBoard: React.FC = () => {
         )}
       </div>
 
-      <div className="card">
+        <div className="card">
         <div className="card-title">播报说明</div>
-        <div style={{ lineHeight: 1.8, color: '#4e5969' }}>
-          <p>📢 群机器人每天 <strong>12:00</strong> 自动播报DDL情况</p>
+        <div style={{ lineHeight: 1.8, color: '#4e5769' }}>
+          <p>📢 群机器人每天 <strong>12:05</strong> 自动播报DDL情况（与值日播报错峰防限频）</p>
           <p>⚠️ 对于 <strong>2天内到期</strong> 的项目，会 @ 对应负责人</p>
           <p>📋 播报内容包括：逾期项目、2天内到期项目、本周到期项目概览</p>
+          <p>⚡ 优先级由机器人每天 09:40 按逾期程度与负责人挤压度自动维护（表格手动改后 7 天内不覆盖）</p>
         </div>
       </div>
     </div>

@@ -27,6 +27,7 @@ const ok = (cond, label) => { assert.ok(cond, label); pass++; console.log(`  ✅
 
 // ---- 打桩：bitable 写口（必须在 require priorityService 之前）----
 const bitable = require(path.join(ROOT, 'src', 'feishu', 'bitable'));
+const REAL_BATCH_UPDATE = bitable.batchUpdateRecords; // 真实现留档（G8 分片用例需走 requestAPI 级失败）
 let batchUpdateCalls = [];
 let batchUpdateError = null;
 bitable.batchUpdateRecords = async (tableId, records) => {
@@ -180,14 +181,53 @@ function mk(over = {}) {
     ok(r3.dryRun === true && batchUpdateCalls.length === 1, 'G4 dryRun 不写表（写表次数不变）');
   }
   {
-    // 写表失败 → success:false 且状态不落盘（无当日标记，可重试）
+    // 写表失败（单条计划，0 片写入）→ success:false、只落旧基准不改写、当日标记不落
     fs.rmSync(STATE_FILE);
     batchUpdateError = new Error('bitable 429');
     const projects = [mk({ id: 'p1', ddl: NOW - 1 * DAY, priority: 'low', owner: 'ou_a', ownerName: '陈夏菲' })];
     const r = await applyAutoPriorities({ projects, nowMs: NOW });
     batchUpdateError = null;
     ok(r.success === false && r.error === 'bitable 429', 'G5 写表失败如实回传');
-    ok(!fs.existsSync(STATE_FILE), 'G6 写表失败不落状态 → 下次启动可补跑');
+    const stG5 = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) : null;
+    ok(!stG5 || stG5.lastRunDate === null, 'G6 写表失败当日标记不落（下次重算可补跑）');
+  }
+  {
+    // P1-1 回归（2026-12-03 审查实锤）：分片中途失败 → 已写入片落意图基准（按目标值），
+    // 未写入条目保持旧基准——次日重算不得把半成品误判为人工手改锁 7 天
+    fs.rmSync(STATE_FILE);
+    // 预置昨日 state：250 条 autoLevel=low
+    const state = { version: 1, lastRunDate: '2026-12-02', projects: {} };
+    for (let i = 0; i < 250; i++) state.projects['p' + i] = { autoLevel: 'low', autoScore: 10, autoAt: NOW - DAY };
+    fs.writeFileSync(STATE_FILE, JSON.stringify(state));
+    // 分片失败用 requestAPI 级桩在此架构不可行（bitable 顶部解构捕获 requestAPI 引用，
+    // 运行时覆写 client 属性无效）——直接在 batchUpdateRecords 层模拟「写 2 片后第 3 片失败」：
+    // 真实现按片循环，用 100 条/片边界构造 writtenCount=200 的失败错（携带与真实现同款字段）
+    const origBatch = bitable.batchUpdateRecords;
+    bitable.batchUpdateRecords = async (tableId, records) => {
+      let written = 0;
+      for (let i = 0; i < records.length; i += 100) {
+        if (i >= 200) {
+          throw Object.assign(new Error('bitable 429'), { writtenCount: written });
+        }
+        written += Math.min(100, records.length - i);
+      }
+      return records;
+    };
+    const projects = [];
+    for (let i = 0; i < 250; i++) {
+      projects.push(mk({ id: 'p' + i, ddl: NOW - 1 * DAY, priority: 'low', owner: 'ou_' + i, ownerName: 'x' + i }));
+    }
+    const r = await applyAutoPriorities({ projects, nowMs: NOW });
+    bitable.batchUpdateRecords = origBatch; // 还原顶部 mock（后续 G7/H 段继续用整函数桩）
+    ok(r.success === false && r.writtenCount === 200, 'G8 分片中途失败：writtenCount=200（前两片已写）');
+    const st = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    ok(st.projects.p0.autoLevel !== 'low' && st.projects.p249.autoLevel === 'low' && st.lastRunDate === null,
+      'G9 意图基准只认已写入片（p0 更新/p249 保持 low/当日标记不落）');
+    // 次日：表值前 200=目标档（飞书已写）、后 50=low → 零误锁
+    const target = st.projects.p0.autoLevel;
+    const day2 = projects.map((p, i) => i < 200 ? { ...p, priority: target } : p);
+    const r2 = await applyAutoPriorities({ projects: day2, nowMs: NOW + DAY, force: true });
+    ok(r2.summary.manualHeld === 0, `G10 失败批次次日零误锁（manualHeld=0，半成品不当手改——P1-1 关闭）`);
   }
   {
     // 禁用开关

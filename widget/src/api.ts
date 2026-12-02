@@ -14,7 +14,7 @@ export interface Project {
   ownerName: string;
   ddl: string;
   priority: 'high' | 'medium' | 'low';
-  status: 'pending' | 'in_progress' | 'completed';
+  status: 'pending' | 'in_progress' | 'waiting' | 'completed' | 'died';
   category: string;
   fileToken?: string;
   parentId?: string;
@@ -42,6 +42,11 @@ export interface DDLAlert {
   ddl: string;
   daysLeft: number;
   priority: string;
+  /** 后端口径对齐播报（2026-12-03）：in_progress/waiting 正常倒计时，pending=意外暂停单独分桶，died 已剔除 */
+  status?: string;
+  category?: string;
+  /** 优先级评分（0~100，与播报卡排序同源；分数高的更该先处理） */
+  priorityScore?: number;
 }
 
 export const projectApi = {

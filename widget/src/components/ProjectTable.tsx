@@ -12,7 +12,7 @@ const ProjectTable: React.FC = () => {
     owner: '',
     ddl: '',
     priority: 'medium' as 'high' | 'medium' | 'low',
-    status: 'pending' as 'pending' | 'in_progress' | 'completed',
+    status: 'pending' as 'pending' | 'in_progress' | 'waiting' | 'completed' | 'died',
     category: '其他',
     fileToken: '',
     parentId: '',
@@ -107,9 +107,11 @@ const ProjectTable: React.FC = () => {
 
   const getStatusText = (status: string) => {
     const map: Record<string, string> = {
-      pending: '待开始',
+      pending: '暂停中',
       in_progress: '进行中',
+      waiting: '待认领',
       completed: '已完成',
+      died: '已截止',
     };
     return map[status] || status;
   };
@@ -293,9 +295,11 @@ const ProjectTable: React.FC = () => {
                   value={formData.status}
                   onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
                 >
-                  <option value="pending">待开始</option>
+                  <option value="pending">暂停中（意外暂停）</option>
                   <option value="in_progress">进行中</option>
+                  <option value="waiting">待认领</option>
                   <option value="completed">已完成</option>
+                  <option value="died">已截止</option>
                 </select>
               </div>
               <div style={{ marginBottom: 12 }}>

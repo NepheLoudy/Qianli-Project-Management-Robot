@@ -51,12 +51,19 @@ async function deleteProject(id) {
   return bitable.deleteRecord(PROJECT_TABLE_ID, id);
 }
 
+// 运维台/小组件 DDL 看板数据源（widget DDLBoard 消费）。
+// 口径对齐播报链路（2026-12-03 审查迭代）：died（已截止，不再管理）剔除；
+// pending（意外暂停）单列不与倒计时混排；in_progress/waiting 照旧。
+// status/priorityScore 随行透出供前端分桶与评分列，daysLeft 保持自然日差。
 async function getDDLAlerts(days = 7) {
   const projects = await getProjects();
   const now = dayjs();
+  const active = projects.filter(p => p.status !== 'completed' && p.status !== 'died');
 
-  const alerts = projects
-    .filter(p => p.status !== 'completed')
+  // 优先级评分（与播报卡/每日重算同一纯函数口径：分数降序，同分按 DDL 近者在前）
+  const scoreMap = priorityService.computePriorityScores(active, now.valueOf());
+
+  const alerts = active
     .map(p => {
       const daysLeft = dayjs(p.ddl).diff(now, 'day');
       return {
@@ -67,12 +74,18 @@ async function getDDLAlerts(days = 7) {
         ddl: p.ddl,
         daysLeft,
         priority: p.priority,
+        status: p.status || 'in_progress',
         category: p.category || '其他',
+        priorityScore: (scoreMap.get(p.id) || {}).score ?? 0,
       };
     })
     .filter(a => a.daysLeft <= days);
 
-  return alerts.sort((a, b) => a.daysLeft - b.daysLeft);
+  return alerts.sort((a, b) => {
+    const diff = (b.priorityScore || 0) - (a.priorityScore || 0);
+    if (diff !== 0) return diff;
+    return a.daysLeft - b.daysLeft;
+  });
 }
 
 // 解析人员字段（多选人员），对应各播报群
@@ -357,6 +370,12 @@ async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects
           pruned.push(node);
         } else if (realChildren.length === 0 && node.isQualified) {
           // 子行全占位（或本无真实子行）：按无子项目叶子行正常播报，不打 🧟
+          node.hasChildren = false;
+          pruned.push(node);
+        } else if (node.isQualified) {
+          // 子项目非全终态（如 pending 意外暂停/无 DDL 的 in_progress）且全被 prune 滤掉时，
+          // 父项目自己有 DDL 在播报窗口内——按叶子行播报父项目，不打 🧟、不静默消失
+          //（2026-12-03 审查 P1-2：in_progress 父+pending 子组合曾让逾期父项目整条丢失）
           node.hasChildren = false;
           pruned.push(node);
         }

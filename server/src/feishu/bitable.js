@@ -99,19 +99,31 @@ const bitableApi = {
   },
 
   // 批量更新（优先级每日重算用，2026-12-03）：飞书单次上限 500 条，
-  // 保守按 100 条分片，避免大表一次请求被拒
+  // 保守按 100 条分片，避免大表一次请求被拒；
+  // 分片中途失败时抛错带 writtenCount（已成功写入条数）——消费方据此做片粒度意图基准
   async batchUpdateRecords(tableId, records) {
     const out = [];
+    let writtenCount = 0;
     for (let i = 0; i < records.length; i += 100) {
       const chunk = records.slice(i, i + 100);
-      const res = await requestAPI(
-        'POST',
-        `/bitable/v1/apps/${this.appToken}/tables/${tableId}/records/batch_update`,
-        { records: chunk }
-      );
-      if (res.code !== 0) {
-        throw new Error(`批量更新记录失败: ${res.msg} (code: ${res.code})`);
+      let res;
+      try {
+        res = await requestAPI(
+          'POST',
+          `/bitable/v1/apps/${this.appToken}/tables/${tableId}/records/batch_update`,
+          { records: chunk }
+        );
+      } catch (err) {
+        // 网络级失败（限频/超时）同样按片粒度带出已写入数
+        throw Object.assign(err instanceof Error ? err : new Error(String(err)), { writtenCount });
       }
+      if (res.code !== 0) {
+        throw Object.assign(
+          new Error(`批量更新记录失败: ${res.msg} (code: ${res.code})`),
+          { writtenCount }
+        );
+      }
+      writtenCount += chunk.length;
       out.push(...(res.data.records || []));
     }
     return out;

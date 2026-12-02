@@ -79,7 +79,12 @@ function proj(id, opts = {}) {
   ok(Boolean(p2) && p2.zombieParent !== true && p2.hasChildren === true, '反例：有进行中子项目 → 父项目仍是容器，不标 🧟');
   ok(!all.some(n => n.id === 'P3'), '反例：父项目自身已完成 → 不播');
   ok(!all.some(n => n.id === 'P4'), '反例：DDL 在窗口外 → 暂不播（临近自动浮现）');
-  ok(!all.some(n => n.id === 'P5'), '反例：子项目仅暂停（非终态）→ 不算全部收尾，不标 🧟');
+  // 反例4（2026-12-03 P1-2 修复后语义变更）：子项目仅暂停（pending 非终态）且不合格被全部
+  // 滤掉时，父项目自身 DDL 在窗口内 → 降级为叶子行播报（不标 🧟）。
+  // 修复前该父项目会被静默吞掉（审查 P1-2 实锤：逾期父+pending 子=父项目消失）
+  const p5 = all.find(n => n.id === 'P5');
+  ok(Boolean(p5) && p5.zombieParent !== true && p5.isQualified === true && p5.hasChildren === false,
+    '子项目仅暂停（非终态）被滤时：父项目自身 DDL 在窗口内 → 叶子行播报不标 🧟（P1-2 修复，不再静默消失）');
 
   // 占位支持行（v118，2026-09-27 对抗审查 #5 补断言）
   const p6 = all.find(n => n.id === 'P6');

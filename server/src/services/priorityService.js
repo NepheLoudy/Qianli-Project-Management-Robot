@@ -23,7 +23,9 @@ const bitable = require('../feishu/bitable');
 //
 // 人工覆盖：状态文件记录本算法上次写入值，读到当前值与之一致才继续自动维护；
 // 一旦被人手改（不一致）→ 该条锁定 PRIORITY_MANUAL_HOLD_DAYS 天（默认 7），
-// 期间算法不碰；锁定期间再次手改会顺延（下次重算重新检测）。
+// 期间算法不碰；锁定期内的再次手改不单独检测（期间状态原样透传），期满以
+// 「期满时刻的当前表值」为新基准重新接管。写表分片中途失败时按已写入片数落
+// 意图基准（见 applyAutoPriorities），半成品不会被误判为手改。
 // 首轮接管只升不降：上线当天不把人工判断整体冲掉，第二天起完整生效。
 //
 // 失败降级：写表失败不标记当日完成（下次重算/重启补跑），日志 warn 不阻塞播报。
@@ -301,9 +303,16 @@ function planPriorityUpdates(projects, state, nowMs = Date.now(), options = {}) 
   };
 }
 
+// 写表（100 条/片）。分片中途失败时 err.writtenCount = 已成功写入的条数（供意图基准按
+// 片粒度截断——没写到的条目不能记成「算法已写」，否则下次会被误判手改锁 7 天）
 async function writePriorityUpdates(updates) {
   const records = updates.map((u) => ({ record_id: u.id, fields: { priority: u.to } }));
-  return bitable.batchUpdateRecords(config.bitable.projectTableId, records);
+  try {
+    return await bitable.batchUpdateRecords(config.bitable.projectTableId, records);
+  } catch (err) {
+    const written = err && typeof err.writtenCount === 'number' ? err.writtenCount : 0;
+    throw Object.assign(new Error(err.message || '写表失败'), { writtenCount: written, cause: err });
+  }
 }
 
 /**
@@ -336,9 +345,22 @@ async function applyAutoPriorities({ projects, force = false, dryRun = false, no
     try {
       await writePriorityUpdates(plan.updates);
     } catch (err) {
-      // 写表失败：不落当日标记，下次重算/重启补跑；不阻塞播报主流程
-      console.warn(`[优先级] 写表失败（${plan.updates.length} 条待更新，下次重试）:`, err.message);
-      return { enabled: true, success: false, error: err.message, updates: plan.updates, summary: plan.summary };
+      // 写表失败（含分片中途失败）：按 writtenCount 做「片粒度意图基准」——只有确认写进
+      // 飞书的条目按目标值记入状态（视为算法已写）；没写到的条目保持上次基准不动，
+      // 下次重算照常评估。不做这步的话，失败批次会被下次误判为人工手改锁 7 天
+      //（P1-1，2026-12-03 审查实锤：150 条更新片 2 失败 → 前 100 条半成品被锁）。
+      // 当日标记不落（今天没写完整，明天接着调）。
+      const written = typeof err.writtenCount === 'number' ? err.writtenCount : 0;
+      const writtenIds = new Set(plan.updates.slice(0, written).map((u) => u.id));
+      const partialProjects = {};
+      for (const [id, entry] of Object.entries(plan.state.projects)) {
+        partialProjects[id] = writtenIds.has(id)
+          ? entry
+          : (state.projects && state.projects[id]) || entry;
+      }
+      saveState({ ...plan.state, lastRunDate: null, projects: partialProjects });
+      console.warn(`[优先级] 写表失败（${plan.updates.length} 条计划，${written} 条已写入并记基准，其余下次重试）:`, err.message);
+      return { enabled: true, success: false, error: err.message, writtenCount: written, updates: plan.updates, summary: plan.summary };
     }
   }
 
