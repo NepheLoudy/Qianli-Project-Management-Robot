@@ -8,7 +8,7 @@
 - 项目名称、负责人、截止日期、优先级、状态管理
 - 支持分组（category）
 - 支持父子层级结构（parentId）
-- 优先级：high（高）/ medium（中）/ low（低）
+- 优先级：high（高）/ medium（中）/ low（低）——**2026-12-03 起由算法每日自动维护**（详见下方「项目优先级自动评估」），表格里手改后该条 7 天内不被覆盖
 - 状态：pending（意外暂停）/ in_progress（进行中）/ waiting（待认领）/ completed（已完成）/ died（已截止）
 - DDL 倒计时显示，临近 DDL 高亮提醒
 
@@ -23,6 +23,20 @@
 - 支持父子层级结构，按层级依序完整播报，子记录自动缩进
 - 同一 webhook / 群聊 ID 自动去重，防止同一群收到多张播报卡
 - 支持 `/test-ddl` 手动测试播报（测试卡只发对应播报群，**不含负责人群整合卡**；整轮重跑走 `POST /api/bot/test-broadcast`（运维台按钮，受「今日已播报」标记限制）；负责人群卡独立 10:00 定时发送，手动补发走 `POST /api/bot/test-leader-broadcast`（受负责人任务自己的当日标记限制））
+- **播报卡片版式（2026-12-03 迭代）**：不再展示「优先级」行（优先级转由算法自动维护，见「项目优先级自动评估」）；截止日期并入项目行首行；子项目行只留项目名——组名以父行「XX组 - 项目」为准不再逐行重复（组别名本身以「组」结尾时不再叠加成「XX组组」）；各分栏内项目按优先级评分降序排列（最该先处理的浮到栏顶）
+
+### 2.5 项目优先级自动评估（2026-12-03 看板设计迭代）
+
+- **每天 09:40**（`PRIORITY_CRON_SCHEDULE`，先于 10:00 负责人群整合卡）重算项目表 `priority` 单选并写回（`PRIORITY_AUTO_ENABLED=0` 整体关闭；进程重启时当日漏跑自动补跑，当日标记幂等防重）
+- **评分**（0~100，纯函数 `priorityService.computePriorityScores`，播报排序与每日写表同一口径）：
+  - **时效压力 T（0~65）**：逾期 50+逾期天数×1.5（封顶 65）／当天 38／剩 1~2 天 34~30／3~7 天 24→12／8~14 天 10／更远 4／无 DDL 10
+  - **本人挤压度 P（0~30）**：取项目全部有效成员（effMembers 五字段并集，含父负责人归并）中压力最大者——名下「3 天内到期或已逾期」（`PRIORITY_HOT_DAYS`）每件 +5（封顶 5 件），名下进行中件数每件 +1（封顶 8），合计封顶 30。**「一个名字名下同时有多件迫近逾期」时，他名下的每件都会被抬高**——这正是让热点人物的项目浮到栏顶的信号
+  - **卡点 K（0~9）**：waiting 待认领 +6；父项目名下未收尾子项目每件 +1（封顶 3）
+- **升降档滞回**（防每日重算抖动）：升档线 high 70 / medium 36，保档线 high 60 / medium 30——分数在带内时当前档保持不变；**逾期 ≥3 天的项目兜底至少 medium**，不许长期挂低档静默
+- **人工优先**：状态文件（`PRIORITY_STATE_FILE`，默认项目根 `.priority-state.json`，生产外迁 hub-data）记录算法上次写入值；一旦发现当前值被人工改过 → 该条锁定 `PRIORITY_MANUAL_HOLD_DAYS`（默认 7 天）算法不碰，期满后以人工值为新基准继续自动维护
+- **首轮接管只升不降**：功能上线当天不把人工历史填写的档位整体冲掉，次日起完整生效
+- **失败降级**：写表失败（如限频）不落当日标记、下次自动重试；纯 warn 不阻塞任何播报主流程
+- 窗口：`GET /api/priority/status`（只读评分全景）、`POST /api/priority/refresh`（手动重算，X-API-Token，body `{force, dryRun}`）
 
 ### 3. 维护日志
 - 版本更新记录管理
@@ -196,7 +210,7 @@ project-management-robot/
 | xycontributers | 人员 | xy 组人员（对应 xy 组播报） |
 | contributers | 人员 | 通用贡献者（保留字段） |
 | ddl | 日期 | 截止日期 |
-| priority | 单选 | 优先级（high/medium/low） |
+| priority | 单选 | 优先级（high/medium/low；2026-12-03 起由算法每日自动维护，人工手改后该条 7 天内不被覆盖） |
 | status | 单选 | 状态（pending/in_progress/waiting/completed/died） |
 | category | 文本 | 分组（如：产品组、研发组） |
 | fileToken | 文本 | 关联文档 Token（可选） |
@@ -418,6 +432,8 @@ node push.js "提交说明"
 | `/api/bot/history` | GET | 获取播报历史 |
 | `/api/bot/cron-status` | GET | 定时任务状态 |
 | `/api/hub/workload` | GET | 团队负载全景（工单+项目+被@三源评分聚合，2026-09-24 上线/同日算法升级；本地运维台「团队负载」看板数据源）。聚合本项目项目表全量（effMembers 父负责人归并）+ ticket-bot `/api/tickets/workload-by-person`（10s 超时，失败降级仅项目侧并标 `ticketsSource:'unavailable'`）+ 网关 `/api/usage/mentions`（近 7 天被@，5s 超时，失败缺该维度并标 `mentionsSource:'unavailable'`）。评分=状态折减(in_progress 1.0/waiting 0.6/pending 0.3)×DDL 时效(消耗比分档,逾期递增封顶 2.7)×重要性(项目 priority/工单分桶代理)×组别系数(宣运×0.25、重装/步兵/哨兵×1.2,按任务归属组别)×角色(owner 1.3)+被@接量(每被@一次+0.01 分,近 7 天自然日滑窗,零任务纯被@的协调角色也入榜)，多人单按 shareCount 摊薄；unclaimed 不计个人分、归组别待接。权重随 `weights` 字段透出可核对 |
+| `/api/priority/status` | GET | 项目优先级自动评估只读全景（每条项目当前评分/建议档位/逾期天数；评分口径见「项目优先级自动评估」节，2026-12-03） |
+| `/api/priority/refresh` | POST | 手动触发优先级重算（X-API-Token；body `{force?:true, dryRun?:true}`；默认每天 09:40 自动跑） |
 
 ### 关键词/发言记录
 | 接口 | 方法 | 说明 |
@@ -469,8 +485,9 @@ node server/scripts/stub-test-quiet-flush.js    # 晚间静默冲刷（积压冲
 node server/scripts/stub-test-print-forward.js  # hub 打印指令转发契约（/print-* 转发，mock bot + 捕获 fetch 载荷，不触打印服务）
 node server/scripts/stub-test-unconfirmed-threshold.js  # unconfirmed 阈值单一真相源（API 回传值 > ASSIGN_NUDGE_HOURS > 默认——2026-11-05 全量审查批）
 node server/scripts/stub-test-plaza-env.js   # plaza 配置纯 env fail-closed（2026-11-25 审查批）
+node server/scripts/stub-test-priority.js   # 项目优先级自动评估（时效/挤压度/卡点边界·滞回升降档·人工锁定 7 天·首轮接管只升不降·写表失败降级·卡片不再播优先级+子行去组名前缀+栏内按分排序——2026-12-03）
 ```
-十五套（push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
+十六套（push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
 
 ### 注意事项
 1. 确保飞书应用已开通相应权限

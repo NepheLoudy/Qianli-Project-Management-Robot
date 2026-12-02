@@ -10,6 +10,7 @@ const autoReplyService = require('./services/autoReplyService');
 const lotteryService = require('./services/lotteryService');
 const ddlConfirmService = require('./services/ddlConfirmService');
 const workloadService = require('./services/workloadService');
+const priorityService = require('./services/priorityService');
 const { requireApiToken } = require('./auth');
 const { startEventSubscription, handleMessageEvent } = require('./feishu/eventSubscription');
 
@@ -95,6 +96,47 @@ app.get('/api/projects/ddl-alerts', async (req, res) => {
     res.json(alerts);
   } catch (err) {
     console.error('获取DDL提醒失败:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/priority/status', async (req, res) => {
+  try {
+    // 只读：配置/纯函数评分与下次重算调度（不触发写表、不读改状态文件以外的文件内容敏感项）
+    const projects = await projectService.getProjectsWithEffMembers();
+    const scores = priorityService.computePriorityScores(projects, Date.now());
+    res.json({
+      enabled: config.priority.enabled,
+      schedule: config.priority.schedule,
+      hotDays: config.priority.hotDays,
+      manualHoldDays: config.priority.manualHoldDays,
+      scheduleNext: getCronStatus().priority,
+      projects: [...scores.entries()].map(([id, s]) => ({
+        id,
+        score: s.score,
+        computedLevel: s.level,
+        daysLeft: s.daysLeft,
+        overdueDays: s.overdueDays,
+      })),
+    });
+  } catch (err) {
+    console.error('获取优先级状态失败:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 优先级重算窗口（管理端点，X-API-Token）：body {force?:true, dryRun?:true}
+app.post('/api/priority/refresh', requireApiToken, async (req, res) => {
+  try {
+    const projects = await projectService.getProjectsWithEffMembers();
+    const result = await priorityService.applyAutoPriorities({
+      projects,
+      force: req.body && req.body.force === true,
+      dryRun: req.body && req.body.dryRun === true,
+    });
+    res.json({ success: result.success !== false, ...result });
+  } catch (err) {
+    console.error('优先级重算失败:', err);
     res.status(500).json({ error: err.message });
   }
 });

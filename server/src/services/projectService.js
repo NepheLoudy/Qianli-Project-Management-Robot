@@ -1,6 +1,7 @@
 const bitable = require('../feishu/bitable');
 const config = require('../config');
 const dayjs = require('dayjs');
+const priorityService = require('./priorityService');
 
 const PROJECT_TABLE_ID = config.bitable.projectTableId;
 
@@ -242,16 +243,16 @@ async function getProjectsWithHierarchy() {
   return buildHierarchy(projects);
 }
 
+// 分析/自动评估用：全量项目 + 父负责人归并（effMembers）
+async function getProjectsWithEffMembers() {
+  const projects = await getProjects();
+  return buildEffMembers(projects);
+}
+
 async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects = null) {
   const projects = preloadedProjects || await getProjects();
   const now = dayjs();
   const alertDays = config.ddl.alertDays;
-
-  const priorityLabels = {
-    high: '高',
-    medium: '中',
-    low: '低',
-  };
 
   const allProjects = projects.map(p => {
     const daysLeft = dayjs(p.ddl).diff(now, 'day');
@@ -259,12 +260,31 @@ async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects
       ...p,
       daysLeft,
       ddlFormatted: dayjs(p.ddl).format('YYYY-MM-DD'),
-      priorityLabel: priorityLabels[p.priority] || '中',
     };
   });
 
   // 父项目负责人归并：播报时父项目各人员字段的成员视为其名下所有子项目也有（自身优先，id 去重）
   buildEffMembers(allProjects);
+
+  // 优先级自动评分（2026-12-03）：只用于栏内排序，不播报；
+  // 与每日写表的 priorityService 同一纯函数，口径一致
+  const scoreMap = priorityService.computePriorityScores(allProjects, now.valueOf());
+  allProjects.forEach(p => {
+    p.priorityScore = (scoreMap.get(p.id) || {}).score || 0;
+  });
+
+  // 树内排序：分数高的在前（同分按 DDL 近的在前），让「最该先处理」浮到各栏顶部
+  function sortTreeByPriority(items) {
+    items.sort((a, b) => {
+      const diff = (b.priorityScore || 0) - (a.priorityScore || 0);
+      if (diff !== 0) return diff;
+      const aDays = a.daysLeft === null || a.daysLeft === undefined ? Infinity : a.daysLeft;
+      const bDays = b.daysLeft === null || b.daysLeft === undefined ? Infinity : b.daysLeft;
+      return aDays - bDays;
+    });
+    items.forEach(item => { if (item.children && item.children.length) sortTreeByPriority(item.children); });
+    return items;
+  }
 
   const hierarchy = buildHierarchy(allProjects);
 
@@ -351,7 +371,7 @@ async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects
     return pruned;
   }
 
-  const prunedHierarchy = pruneTree(hierarchy);
+  const prunedHierarchy = sortTreeByPriority(pruneTree(hierarchy));
 
   // 各分栏按类过滤成各自的子树：只保留本类合格节点与通往它们的祖先容器。
   // 不能整树下发再靠渲染区分——renderTreeNode 只看节点自身 ddlCategory，
@@ -391,6 +411,7 @@ async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects
 module.exports = {
   getProjects,
   getProjectsWithHierarchy,
+  getProjectsWithEffMembers,
   buildEffMembers,
   createProject,
   updateProject,

@@ -279,6 +279,9 @@ const ProjectTable: React.FC = () => {
                   <option value="medium">中</option>
                   <option value="low">低</option>
                 </select>
+                <div className="text-sm text-gray" style={{ marginTop: 4 }}>
+                  系统每天 09:40 按时效/负责人挤压度自动维护优先级；此处手改后该条 7 天内不被自动覆盖
+                </div>
               </div>
               <div style={{ marginBottom: 12 }}>
                 <label style={{ display: 'block', marginBottom: 4, fontWeight: 500 }}>

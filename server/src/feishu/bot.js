@@ -160,8 +160,14 @@ function buildTreePrefix(level, isLast, ancestors) {
   return prefix;
 }
 
+// 组别显示名：category 已带「组」结尾（如「飞镖组」）不再追加，避免「飞镖组组」叠字
+function groupLabel(category) {
+  const c = sanitizeCardText(category || '其他');
+  return /组$/.test(c) ? c : `${c}组`;
+}
+
 function renderTreeNode(node, mentionField, categoryInfo, ancestors = [], isLast = true) {
-  const { level, name, category, status, isQualified, daysLeft, ddlCategory, priorityLabel, ddlFormatted, children, hasChildren, zombieParent } = node;
+  const { level, name, category, status, isQualified, daysLeft, ddlCategory, ddlFormatted, children, hasChildren, zombieParent } = node;
 
   const prefix = buildTreePrefix(level, isLast, ancestors);
 
@@ -169,9 +175,12 @@ function renderTreeNode(node, mentionField, categoryInfo, ancestors = [], isLast
   const safeName = sanitizeCardText(name);
   const safeCategory = sanitizeCardText(category);
 
+  // 父项目行已展示「XX组 - 项目」，子行只留项目名——组名不再逐行重复（2026-12-03 看板迭代）
+  const title = level > 0 ? `**${safeName}**` : `**${groupLabel(category)} - ${safeName}**`;
+
   let line = '';
   if (hasChildren) {
-    line = `${prefix}**📁 ${safeCategory}组 - ${safeName}**`;
+    line = `${prefix}📁 ${title}`;
   } else if (isQualified) {
     const mentionTags = buildMentionTags(node, mentionField);
     // @ 标签为空（成员无 id 或未指派）时用纯文本指出负责人，保证任何情况都能看到责任人
@@ -193,10 +202,12 @@ function renderTreeNode(node, mentionField, categoryInfo, ancestors = [], isLast
     if (zombieParent) {
       statusText += ' · 🧟 子项目均已收尾，父项目待结';
     }
+    // 截止日期贴在同一行；优先级不播报（2026-12-03：改为项目表自动维护，卡片省版面）
+    const dueText = ddlFormatted ? ` · 截止 ${ddlFormatted}` : '';
     const checkbox = daysLeft < 0 ? '🔴' : daysLeft <= 2 ? '🟠' : '🟢';
-    line = `${prefix}${checkbox} ${personDisplay} **${safeCategory}组 - ${safeName}** - ${statusText}\n${'   '.repeat(level)}  优先级: ${priorityLabel}，截止: ${ddlFormatted}`;
+    line = `${prefix}${checkbox} ${personDisplay} ${title} - ${statusText}${dueText}`;
   } else {
-    line = `${prefix}**${safeCategory}组 - ${safeName}**`;
+    line = `${prefix}${title}`;
   }
 
   const result = [line];
@@ -392,7 +403,7 @@ function buildDDLReportCard(overdueProjects, urgentProjects, weekProjects, quote
     });
     const pausedLines = pausedProjects.map(p => {
       // 项目名/组别/负责人姓名同为表格数据，消毒后拼接（防卡片 markdown 注入）
-      return `⏸️ 👤 ${sanitizeCardText(getMentionNames(p, mentionField))} **${sanitizeCardText(p.category || '其他')}组 - ${sanitizeCardText(p.name)}**`;
+      return `⏸️ 👤 ${sanitizeCardText(getMentionNames(p, mentionField))} **${groupLabel(p.category)} - ${sanitizeCardText(p.name)}**`;
     });
     elements.push({
       tag: 'markdown',

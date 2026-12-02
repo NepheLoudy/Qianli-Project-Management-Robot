@@ -98,6 +98,25 @@ const bitableApi = {
     return res.data.record;
   },
 
+  // 批量更新（优先级每日重算用，2026-12-03）：飞书单次上限 500 条，
+  // 保守按 100 条分片，避免大表一次请求被拒
+  async batchUpdateRecords(tableId, records) {
+    const out = [];
+    for (let i = 0; i < records.length; i += 100) {
+      const chunk = records.slice(i, i + 100);
+      const res = await requestAPI(
+        'POST',
+        `/bitable/v1/apps/${this.appToken}/tables/${tableId}/records/batch_update`,
+        { records: chunk }
+      );
+      if (res.code !== 0) {
+        throw new Error(`批量更新记录失败: ${res.msg} (code: ${res.code})`);
+      }
+      out.push(...(res.data.records || []));
+    }
+    return out;
+  },
+
   async deleteRecord(tableId, recordId) {
     const res = await requestAPI(
       'DELETE',

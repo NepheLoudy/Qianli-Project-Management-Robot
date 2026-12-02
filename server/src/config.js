@@ -121,6 +121,18 @@ module.exports = {
       mentionName: process.env.LEADER_MENTION_NAME || '负责人',
     },
   },
+  // 项目优先级自动评估（2026-12-03 看板设计迭代）：项目表 priority 单选由算法每日重算，
+  // 播报卡不再展示优先级；人工手改 → 该条锁定 manualHoldDays 天让位（见 priorityService）。
+  priority: {
+    enabled: process.env.PRIORITY_AUTO_ENABLED !== '0',
+    // 默认 09:40，先于 10:00 负责人群整合卡，保证当天卡片排序/负载用的是新档位
+    schedule: process.env.PRIORITY_CRON_SCHEDULE || '0 40 9 * * *',
+    // 挤压度口径：名下 3 天内到期或已逾期的件数算「迫近」
+    hotDays: parseInt(process.env.PRIORITY_HOT_DAYS || '3', 10),
+    manualHoldDays: parseInt(process.env.PRIORITY_MANUAL_HOLD_DAYS || '7', 10),
+    // 状态文件（记录自动写入值与人工锁定；默认项目根，可外迁项目外）
+    stateFile: process.env.PRIORITY_STATE_FILE || '',
+  },
   printServer: {
     url: process.env.PRINT_SERVER_URL || 'http://localhost:3001',
   },

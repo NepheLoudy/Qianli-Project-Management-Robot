@@ -22,3 +22,6 @@ build/
 # 私有覆盖（可含真实成员姓名，仓库只进脱敏模板 *.json）：
 # 关键词回答 autoReplies / @触发回答 autoRepliesMention / 抽奖 lottery —— 通配防漏（2026-09-17）
 server/src/config/*.local.json
+
+# 优先级自动评估运行时状态（算法写入值与人工锁定记录，勿提交）
+.priority-state.json

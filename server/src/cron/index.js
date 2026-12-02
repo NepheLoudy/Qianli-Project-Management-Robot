@@ -2,6 +2,7 @@ const cron = require('node-cron');
 const fs = require('fs');
 const path = require('path');
 const projectService = require('../services/projectService');
+const priorityService = require('../services/priorityService');
 const { sendDDLReport, sendLeaderDDLReport, getRandomQuote } = require('../feishu/bot');
 const ddlConfirmService = require('../services/ddlConfirmService');
 const ticketCloseService = require('../services/ticketCloseService');
@@ -359,6 +360,15 @@ async function runLeaderBroadcast() {
 
 let ddlTask = null;
 let leaderTask = null;
+let priorityTask = null;
+
+// 优先级每日重算（2026-12-03 看板设计迭代）：项目表 priority 单选由算法自动维护，
+// 播报卡不再展示优先级。重算是纯写表动作（无消息），不过晚间静默闸门；
+// 09:40 跑在 10:00 负责人卡之前，保证当天播报排序/负载权重用的是新档位。
+async function runPriorityRefresh({ force = false } = {}) {
+  const projects = await projectService.getProjectsWithEffMembers();
+  return priorityService.applyAutoPriorities({ projects, force });
+}
 
 function startCronJobs() {
   if (ddlTask) {
@@ -367,6 +377,24 @@ function startCronJobs() {
   }
   if (leaderTask) {
     leaderTask.stop();
+  }
+  if (priorityTask) {
+    priorityTask.stop();
+  }
+
+  if (config.priority.enabled) {
+    priorityTask = cron.schedule(config.priority.schedule, () => {
+      console.log('[定时任务] 触发优先级自动重算');
+      runPriorityRefresh().catch(err => {
+        console.error('[定时任务] 优先级重算失败:', err.message);
+      });
+    }, {
+      timezone: 'Asia/Shanghai',
+    });
+    // 启动补跑：进程在 09:40 之后重启时，当天也别漏（状态文件当日标记兜底防重）
+    runPriorityRefresh().catch(err => {
+      console.error('[优先级] 启动补跑失败:', err.message);
+    });
   }
 
   ddlTask = cron.schedule(config.cron.schedule, () => {
@@ -393,6 +421,9 @@ function startCronJobs() {
 
   console.log(`[定时任务] DDL播报已启动，调度规则: ${config.cron.schedule} (Asia/Shanghai)`);
   console.log(`[定时任务] 负责人整合播报已启动，调度规则: ${config.cron.leaderSchedule} (Asia/Shanghai)`);
+  if (config.priority.enabled) {
+    console.log(`[定时任务] 优先级自动重算已启动，调度规则: ${config.priority.schedule} (Asia/Shanghai)`);
+  }
   console.log(`[定时任务] 当前时间: ${new Date().toLocaleString('zh-CN')}`);
   console.log(`[定时任务] 下次执行时间: 主播报 ${getNextExecutionTime(config.cron.schedule)} / 负责人整合 ${getNextExecutionTime(config.cron.leaderSchedule)}`);
 
@@ -401,7 +432,7 @@ function startCronJobs() {
   quietHours.registerTask('ddl_leader_broadcast', runLeaderBroadcast);
   quietHours.initQuietHoursFlush();
 
-  return { ddlTask, leaderTask };
+  return { ddlTask, leaderTask, priorityTask };
 }
 
 function getNextExecutionTime(schedule) {
@@ -434,6 +465,12 @@ function getCronStatus() {
       schedule: config.cron.leaderSchedule,
       nextExecution: getNextExecutionTime(config.cron.leaderSchedule),
     },
+    priority: {
+      enabled: config.priority.enabled,
+      running: !!priorityTask,
+      schedule: config.priority.schedule,
+      nextExecution: getNextExecutionTime(config.priority.schedule),
+    },
     quietHours: quietHours.getStatus(),
   };
 }
@@ -446,6 +483,7 @@ module.exports = {
   startCronJobs,
   runDDLBroadcast,
   runLeaderBroadcast,
+  runPriorityRefresh,
   getBroadcastHistory,
   getCronStatus,
   isFrequencyLimitError,
