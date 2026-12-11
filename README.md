@@ -16,7 +16,7 @@
 - 每天 12:05 自动播报 DDL 情况（2026-09-19 起，与 duty-bot 12:00 值日播报错峰防 bitable 限频）
 - **4 个播报群对应 4 个人员字段**：owner 群 / dkyj 组 / sj 组 / xy 组
 - 每个群只播报「对应人员字段有人的项目」，避免重复通知
-- **负责人群整合播报（2026-09-22 起；2026-10-13 拆为独立 10:00 定时）**：每天 **10:00**（`LEADER_CRON_SCHEDULE`，先于 12:05 各群常规卡）把**逾期 + 临期（`DDL_ALERT_DAYS` 内）**跨播报群汇总（各人员字段并集，不分群口径）在负责人群播一遍，卡头 **@ 指定负责人**（`LEADER_MENTION_OPEN_ID/MENTION_NAME`，现=贺韵洁，open_id 已过通讯录核验；2026-12-01 人事变动由章子赫接替）；只含逾期/临期两栏（周概览/工单分栏/语录不上此卡），两栏全空当日不发送；与主播报**各自独立当日标记**（互不阻塞互不去重），失败重试同主播报口径（限频+瞬时网络退避）
+- **负责人群整合播报（2026-09-22 起；2026-10-13 拆为独立 10:00 定时）**：每天 **10:00**（`LEADER_CRON_SCHEDULE`，先于 12:05 各群常规卡）把**逾期 + 临期（`DDL_ALERT_DAYS` 内）**跨播报群汇总（各人员字段并集，不分群口径）在负责人群播一遍，卡头 **@ 指定负责人**（`LEADER_MENTION_OPEN_ID/MENTION_NAME`，现=贺韵洁，open_id 已过通讯录核验；2026-12-01 人事变动接替章子赫）；只含逾期/临期两栏（周概览/工单分栏/语录不上此卡），两栏全空当日不发送；与主播报**各自独立当日标记**（互不阻塞互不去重），失败重试同主播报口径（限频+瞬时网络退避）
 - **父项目负责人归并**（v62）：父项目负责人是总负责人，播报时其各人员字段的成员视为名下**所有子项目**也有他——子项目自身负责人维持原有逻辑（自身成员优先），父项目成员沿父子链归并进子项目后按人去重；归并只作用于播报归属与卡片 @，不改写看板数据
 - 仅播报 `in_progress` 和 `waiting` 状态的项目
 - 已逾期项目提醒、2 天内到期项目 @负责人提醒、本周到期项目概览
@@ -239,7 +239,7 @@ project-management-robot/
 - 🆘 **无人接单工单（超6小时）**：节点处于任一触发节点 + 补充负责人为空 + 距发起 ≥6 小时，按已发布时长降序（v56 新增）；分栏头部带接单引导「@工单机器人 发接单N」（2026-10-15 新增）
 - 📨 **已指派待确认（超24小时）**：指定负责人工单公示即绑定后滞留「负责人确认消息后通过」节点、距发起 ≥24 小时仍未确认接单，列负责人姓名与滞留时长，分栏头部带确认引导「@工单机器人 发接单N / 私聊回接单」（2026-10-15 新增；此前该状态两头不进、DDL 完全不可见；多人单续接中与未绑定单不进本桶；私聊追问由 ticket-bot 确认追问承担）
 
-工单分栏只列处理人名字不 @（临近结单的私聊提醒与无人接单的问询/组长升级、已指派未确认的私聊追问由 ticket-bot 负责）。相关配置见 `server/.env.example` 的 `TICKET_*` 项（unconfirmed 桶另含 `TICKET_ASSIGN_FIELD/TICKET_ASSIGN_YES_VALUE/TICKET_ASSIGN_ACCEPT_VALUE/TICKET_ASSIGN_NUDGE_HOURS`，默认对齐 ticket-bot 现网），字段/节点值改动需与 ticket-bot 侧同步。
+工单分栏只列处理人名字不 @（临近结单的私聊提醒与无人接单的问询/组长升级、已指派未确认的私聊追问由 ticket-bot 负责）。相关配置见 `server/.env.example` 的 `TICKET_*` 项（unconfirmed 桶另含 `TICKET_ASSIGN_FIELD/TICKET_ASSIGN_YES_VALUE/TICKET_ASSIGN_ACCEPT_VALUE/TICKET_ASSIGN_NUDGE_HOURS`，默认对齐 ticket-bot 现网；追问阈值真源优先级=API 回传 `unconfirmedHours` > 本仓 `ASSIGN_NUDGE_HOURS` > `TICKET_ASSIGN_NUDGE_HOURS`（历史兼容键）> 24h 默认），字段/节点值改动需与 ticket-bot 侧同步。
 
 **晚间静默（播报时段限制）**：每日 DDL 播报（含负责人群整合播报与逾期确认私聊）触发落在 02:00–09:00（Asia/Shanghai，`QUIET_HOURS_START/END` 可配、`QUIET_HOURS_DISABLED=1` 关闭）内时不直接执行，积压到 09:00 整点以补发时刻数据重跑；`/test-ddl`、`/test-broadcast` 等人工触发与对话/指令回复不受限。实现见 `server/src/utils/quietHours.js`。
 
@@ -407,7 +407,7 @@ npm run upload   # 上传发布
 node push.js "提交说明"
 ```
 
-脚本会自动完成：`git add` → `commit` → `push` → 部署目标 `git pull` → `pm2 restart`。
+脚本会自动完成：`git add` → `commit` → `push` → 部署目标 `git fetch origin main && git reset --hard origin/main` → `npm install` → `.env`/`.local.json` 私有覆盖文件 SFTP 上传（带条数守卫，本地条目少于现网自动跳过并回填，`PUSH_FORCE_PRIVATE=1` 才强制覆盖）→ `pm2 restart`（git 侧失败自动降级 SFTP 打包直传）。
 
 ## API 接口
 
@@ -416,9 +416,9 @@ node push.js "提交说明"
 |------|------|------|
 | `/api/projects` | GET | 获取项目列表 |
 | `/api/projects/hierarchy` | GET | 获取项目层级列表（父子树） |
-| `/api/projects` | POST | 创建项目 |
-| `/api/projects/:id` | PUT | 更新项目 |
-| `/api/projects/:id` | DELETE | 删除项目 |
+| `/api/projects` | POST | 创建项目（需 `X-API-Token`） |
+| `/api/projects/:id` | PUT | 更新项目（需 `X-API-Token`） |
+| `/api/projects/:id` | DELETE | 删除项目（需 `X-API-Token`） |
 | `/api/projects/ddl-alerts?days=7` | GET | DDL 看板数据（widget DDLBoard 消费）。2026-12-03 口径对齐播报：died 剔除、pending 单列（行带 `status` 供前端分桶）、随行透出 `priorityScore`（与播报卡同源评分）并按评分降序返回 |
 
 ### 机器人
@@ -427,8 +427,8 @@ node push.js "提交说明"
 | `/api/health` | GET | 健康检查 |
 | `/api/ddl/pending` | GET | 当前待确认的 DDL 逾期确认清单（duty-bot 18:30 值日询问的 DDL 冲突提示数据源；失联静默降级） |
 | `/api/hub/policy` | GET | hub 定制窗口：对话/指令/关键词/抽奖/值日分支等生效策略全景（只读） |
-| `/api/bot/test-broadcast` | POST | 测试 DDL 播报（今日已播报过时返回 `skipped:true` 不重复发送） |
-| `/api/bot/test-leader-broadcast` | POST | 手动补发负责人群整合卡（独立当日标记，今日已发送过/未配置时返回 `skipped:true`） |
+| `/api/bot/test-broadcast` | POST | 测试 DDL 播报（需 `X-API-Token`；今日已播报过时返回 `skipped:true` 不重复发送） |
+| `/api/bot/test-leader-broadcast` | POST | 手动补发负责人群整合卡（需 `X-API-Token`；独立当日标记，今日已发送过/未配置时返回 `skipped:true`） |
 | `/api/bot/history` | GET | 获取播报历史 |
 | `/api/bot/cron-status` | GET | 定时任务状态 |
 | `/api/hub/workload` | GET | 团队负载全景（工单+项目+被@三源评分聚合，2026-09-24 上线/同日算法升级；本地运维台「团队负载」看板数据源）。聚合本项目项目表全量（effMembers 父负责人归并）+ ticket-bot `/api/tickets/workload-by-person`（10s 超时，失败降级仅项目侧并标 `ticketsSource:'unavailable'`）+ 网关 `/api/usage/mentions`（近 7 天被@，5s 超时，失败缺该维度并标 `mentionsSource:'unavailable'`）。评分=状态折减(in_progress 1.0/waiting 0.6/pending 0.3)×DDL 时效(消耗比分档,逾期递增封顶 2.7)×重要性(项目 priority/工单分桶代理)×组别系数(宣运×0.25、重装/步兵/哨兵×1.2,按任务归属组别)×角色(owner 1.3)+被@接量(每被@一次+0.01 分,近 7 天自然日滑窗,零任务纯被@的协调角色也入榜)，多人单按 shareCount 摊薄；unclaimed 不计个人分、归组别待接。权重随 `weights` 字段透出可核对 |
@@ -442,6 +442,8 @@ node push.js "提交说明"
 | `/api/keywords/records` | GET | 获取记录列表（支持层级） |
 | `/api/autoreplies/config` | GET | 查看关键词自动回答表（「关键词回答」表，独立功能） |
 | `/api/autoreplies/mention-config` | GET | 查看 @触发回答表（仅群里 @机器人 命中，优先级高于上表） |
+| `/api/autoreplies/rules` | GET/POST | 关键词回答表 CRUD 窗口（POST 需 `X-API-Token`，`/rules/delete` 同） |
+| `/api/autoreplies/enabled` | POST | 启停关键词回答表（需 `X-API-Token`） |
 | `/api/lottery/rules` | GET | 查看抽奖配置（触发词/奖品/概率，`.local.json` 优先） |
 | `/api/lottery/rules` | POST | 新增/更新奖池（需 `X-API-Token`；`{keywords:[], answersText:"奖品\|概率 每行一条"}`） |
 | `/api/lottery/rules/delete` | POST | 删除奖池（需 `X-API-Token`；`{keywords:[]}`） |
@@ -450,7 +452,7 @@ node push.js "提交说明"
 ### 维护日志
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/logs` | POST | 写入维护日志 |
+| `/api/logs` | POST | 写入维护日志（需 `X-API-Token`） |
 | `/api/logs` | GET | 获取维护日志列表 |
 
 ## 定时任务
