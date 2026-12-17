@@ -2,9 +2,10 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 // 播报群配置：群对应多维表格的人员字段，每个群只播报对应字段有人的项目
-// 对应人员字段：owner / dkyjcontributers（电控+硬件混装）/ sjcontributers / xycontributers
-// 2026-12-17 硬件/电控拆群：dkyj（老群=电控）与 hw（新群=硬件）共享同一字段
-// dkyjcontributers，靠 memberGroups 按成员部门拆分归属（groupMembershipService）；
+// 对应人员字段：owner / dkyjcontributers（电控）/ hwcontributers（硬件，2026-12-17 P0 修复：
+// ticket-bot v100 已把硬件组写入拆到该独立字段，本仓消费链同批补全）/ sjcontributers / xycontributers
+// dkyj 与 hw 两群的 memberGroups 过滤保留为存量混装行的双保险——旧项目行硬件人
+// 仍在 dkyjcontributers 里（v100 前写入），靠部门过滤拆到对应群；新行按字段直分。
 // memberGroups 留空 = 不过滤（owner/sj/xy 群全字段播报）。
 const broadcastGroups = [
   {
@@ -24,13 +25,17 @@ const broadcastGroups = [
     memberGroups: ['电控组'],
   },
   {
-    // 硬件群（2026-12-17 新接入，曼波给）：与 dkyj 同字段，按部门=硬件组拆分
+    // 硬件群（2026-12-17 新接入，曼波给）：独立字段 hwcontributers（新行）；
+    // 存量混装行的硬件人仍经 dkyjcontributers+部门过滤漏不到——加 openMemberFields
+    // 让 hw 群同时看 hwcontributers 与 dkyjcontributers(过滤硬件)，新旧行都覆盖
     key: 'hw',
     label: 'hw组（硬件）',
     chatId: process.env.HW_CHAT_ID || '',
     webhookUrl: process.env.HW_WEBHOOK_URL || '',
-    mentionField: 'dkyjcontributers',
+    mentionField: 'hwcontributers',
     memberGroups: ['硬件组'],
+    // 存量过渡：dkyjcontributers 混装列里部门=硬件的成员也归属本群（字段拆分写入前的旧行）
+    fallbackFields: ['dkyjcontributers'],
   },
   {
     key: 'sj',

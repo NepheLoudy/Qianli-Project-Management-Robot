@@ -41,7 +41,7 @@ const MENTION_SCORE = 0.01;
 const MENTION_WINDOW_DAYS = 7;
 const MENTION_FETCH_TIMEOUT_MS = 5 * 1000;
 // 参与人取 effMembers 五字段并集（与播报归属口径一致）
-const MEMBER_FIELDS = ['owner', 'contributers', 'dkyjcontributers', 'sjcontributers', 'xycontributers'];
+const MEMBER_FIELDS = ['owner', 'contributers', 'dkyjcontributers', 'hwcontributers', 'sjcontributers', 'xycontributers'];
 
 const groupCoeff = (names) => {
   let c = 1;

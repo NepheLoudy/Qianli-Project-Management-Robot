@@ -38,7 +38,7 @@ const bitable = require('../feishu/bitable');
 // ============================================================
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MEMBER_FIELDS = ['owner', 'contributers', 'dkyjcontributers', 'sjcontributers', 'xycontributers'];
+const MEMBER_FIELDS = ['owner', 'contributers', 'dkyjcontributers', 'hwcontributers', 'sjcontributers', 'xycontributers'];
 const LEVEL_RANK = { low: 0, medium: 1, high: 2 };
 
 // 升档 / 保档阈值（滞回区间）
@@ -62,6 +62,7 @@ function ownMembers(project, field) {
   }
   if (field === 'contributers') return project.contributers || [];
   if (field === 'dkyjcontributers') return project.dkyjContributers || [];
+  if (field === 'hwcontributers') return project.hwContributers || [];
   if (field === 'sjcontributers') return project.sjContributers || [];
   if (field === 'xycontributers') return project.xyContributers || [];
   return [];

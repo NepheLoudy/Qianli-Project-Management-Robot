@@ -161,6 +161,7 @@ async function runDDLBroadcast() {
         const groupData = await projectService.getDDLForBroadcastWithHierarchy(group.mentionField, allProjects, {
           // 硬件/电控拆群（2026-12-17）：dkyj/hw 共享字段，按成员部门过滤归属与 @
           memberGroups: group.memberGroups || null,
+          fallbackFields: group.fallbackFields || null,
         });
         const sendResult = await sendDDLReport(groupData.overdue, groupData.urgent, groupData.week, quote, {
           webhookUrl: group.webhookUrl,

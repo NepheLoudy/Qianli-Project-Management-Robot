@@ -102,8 +102,10 @@ function ok(cond, label, extra = '') {
   const dkyj = groups.find(g => g.key === 'dkyj');
   const hw = groups.find(g => g.key === 'hw');
   ok(!!hw, 'D1 hw 群条目存在');
-  ok(dkyj && hw && dkyj.mentionField === 'dkyjcontributers' && hw.mentionField === 'dkyjcontributers',
-    'D2 dkyj/hw 共享 dkyjcontributers 字段（混装拆分）');
+  ok(dkyj && dkyj.mentionField === 'dkyjcontributers', 'D2a dkyj 群字段=dkyjcontributers（电控）');
+  ok(hw && hw.mentionField === 'hwcontributers', 'D2b hw 群字段=hwcontributers（独立列，P0 修复）');
+  ok(hw && Array.isArray(hw.fallbackFields) && hw.fallbackFields.includes('dkyjcontributers'),
+    'D2c hw 群 fallbackFields 承接存量混装行');
   ok(dkyj && Array.isArray(dkyj.memberGroups) && dkyj.memberGroups.includes('电控组') && !dkyj.memberGroups.includes('硬件组'),
     'D3 dkyj 群过滤 = 电控组');
   ok(hw && Array.isArray(hw.memberGroups) && hw.memberGroups.includes('硬件组') && !hw.memberGroups.includes('电控组'),
@@ -153,7 +155,42 @@ function ok(cond, label, extra = '') {
   ok(allNames.includes('只有电控人') && allNames.includes('只有硬件人') && allNames.includes('电控硬件都有'),
     'E4 无 memberGroups → 全字段视角（sj/xy 群与历史行为一致）');
 
-  console.log(`\n结果：${pass} 通过 / ${fail} 失败`);
+  console.log('== F. P0 修复回归：hw 群双轨归属（新行 hwcontributers 直分 + 存量混装 fallbackFields 合流）==');
+  {
+    groupMembership.clearCaches();
+    const mkP = (over = {}) => ({
+      id: over.id, name: over.name || over.id,
+      owner: '', ownerName: '', ownerMembers: [],
+      contributers: [], dkyjContributers: over.dkyj || [], hwContributers: over.hw || [], sjContributers: [], xyContributers: [],
+      ddl: NOW - 2 * DAY, priority: 'medium', status: 'in_progress', category: '硬件',
+      parentId: '', createdAt: NOW - 30 * DAY, updatedAt: NOW - 30 * DAY,
+    });
+    const hwP = { id: 'ou_hw', name: '硬件队员' };
+    const dkP = { id: 'ou_dk', name: '电控队员' };
+    const projs = [
+      mkP({ id: 'newhw', name: '新行硬件', hw: [hwP] }),
+      mkP({ id: 'legacyhw', name: '存量混装硬件', dkyj: [hwP, dkP] }),
+      mkP({ id: 'pureDk', name: '纯电控', dkyj: [dkP] }),
+    ];
+    const hwView = await realProjectService.getDDLForBroadcastWithHierarchy('hwcontributers', projs.map(p => ({ ...p })), {
+      memberGroups: ['硬件组'], fallbackFields: ['dkyjcontributers'],
+    });
+    const names = hwView.overdue.map(n => n.name);
+    ok(names.includes('新行硬件'), 'F1 hw 群播新行（hwcontributers 直分）', JSON.stringify(names));
+    ok(names.includes('存量混装硬件'), 'F2 hw 群播存量混装行（fallback 合流硬件人）', JSON.stringify(names));
+    ok(!names.includes('纯电控'), 'F3 hw 群不播纯电控行');
+    const mixed = hwView.overdue.find(n => n.name === '存量混装硬件');
+    const atIds = ((mixed || {}).effMembers || {}).hwcontributers || [];
+    ok(atIds.some(m => m.id === 'ou_hw') && !atIds.some(m => m.id === 'ou_dk'), 'F4 混装行 @ 只 @ 硬件人（电控人滤掉）', JSON.stringify(atIds));
+    const dkView = await realProjectService.getDDLForBroadcastWithHierarchy('dkyjcontributers', projs.map(p => ({ ...p })), { memberGroups: ['电控组'] });
+    const dkn = dkView.overdue.map(n => n.name);
+    ok(dkn.includes('存量混装硬件') && dkn.includes('纯电控') && !dkn.includes('新行硬件'),
+      'F5 dkyj 群：混装行的电控人可见、新 hw 行不可见', JSON.stringify(dkn));
+    groupMembership.clearCaches();
+  }
+
+  console.log(`
+结果：${pass} 通过 / ${fail} 失败`);
   process.exit(fail === 0 ? 0 : 1);
 })().catch(err => {
   console.error('测试执行异常:', err);

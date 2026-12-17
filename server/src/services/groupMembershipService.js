@@ -63,8 +63,14 @@ const userDeptCache = new Map();
 const deptNameCache = new Map();
 
 /**
- * 通过飞书通讯录查询人员的部门名（归一化后返回）
+ * 通讯录查询是否健康（最近一次成功在 CONTACT_OK_WINDOW_MS 内）。
+ * 失败时 getUserGroupsFromContact 返回 [] 且置 false——resolveMemberGroups 的兜底
+ * 结果此时不能写缓存（P1-1 修复：瞬时 API 抖动会把硬件人钉错组直到重启）。
  */
+let contactHealthy = true;
+let lastContactOkAt = 0;
+const CONTACT_OK_WINDOW_MS = 10 * 60 * 1000;
+
 async function getUserGroupsFromContact(openId) {
   if (!openId) return [];
   if (userDeptCache.has(openId)) return userDeptCache.get(openId);
@@ -90,9 +96,12 @@ async function getUserGroupsFromContact(openId) {
     }
 
     userDeptCache.set(openId, groupNames);
+    contactHealthy = true;
+    lastContactOkAt = Date.now();
     return groupNames;
   } catch (err) {
     // 失败不写缓存：瞬时抖动的负缓存会让成员归属错群直到重启
+    contactHealthy = Date.now() - lastContactOkAt < CONTACT_OK_WINDOW_MS ? false : contactHealthy;
     console.warn(`[成员归属] 通讯录查询部门失败（不缓存，下次重试）: ${err.message}`);
     return [];
   }
@@ -122,16 +131,24 @@ async function resolveMemberGroups(person) {
 }
 
 /**
- * 成员 → 组别集合（进程级缓存，避免每次播报逐人查通讯录）。
- * 组别解析结果与部门查询共用缓存；PM_USER_GROUPS 命中不占部门缓存。
+ * 成员 → 组别集合（进程级缓存 + 24h TTL，避免每次播报逐人查通讯录；
+ * 换组成员次日播报自动生效，无需重启——P1-2 修复）。
+ * 「查询失败落到兜底」的结果不写缓存（P1-1 修复）：下一次调用重试通讯录，
+ * 与 getUserGroupsFromContact 的失败不缓存口径闭环。
+ * PM_USER_GROUPS 命中不经过通讯录，缓存无时效问题（.env 改动本就需重启）。
  */
-const memberGroupsCache = new Map();
+const memberGroupsCache = new Map(); // id → { groups, at }
+const MEMBER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 async function memberGroupsOf(person) {
   if (!person || !person.id) return resolveMemberGroups(person);
-  if (memberGroupsCache.has(person.id)) return memberGroupsCache.get(person.id);
+  const hit = memberGroupsCache.get(person.id);
+  if (hit && Date.now() - hit.at < MEMBER_CACHE_TTL_MS) return hit.groups;
+  const startedHealthy = contactHealthy;
   const groups = await resolveMemberGroups(person);
-  memberGroupsCache.set(person.id, groups);
+  // 通讯录失败期间解析出的兜底结果不缓存（P1-1）：下次重试
+  if (!startedHealthy) return groups;
+  memberGroupsCache.set(person.id, { groups, at: Date.now() });
   return groups;
 }
 
@@ -153,12 +170,13 @@ function clearCaches() {
 async function filterMembersByGroups(members, memberGroups) {
   if (!memberGroups || memberGroups.length === 0) return members || [];
   const wanted = new Set(memberGroups);
+  const list = (members || []).filter((m) => m && m.id);
+  // 并发解析（P2-4：重启后首轮冷缓存时避免逐人串行 RTT；成员数有限无频控风险）
+  const groupList = await Promise.all(list.map((m) => memberGroupsOf(m)));
   const out = [];
-  for (const m of members || []) {
-    if (!m || !m.id) continue;
-    const groups = await memberGroupsOf(m);
-    if (groups.some((g) => wanted.has(g))) out.push(m);
-  }
+  list.forEach((m, i) => {
+    if (groupList[i].some((g) => wanted.has(g))) out.push(m);
+  });
   return out;
 }
 

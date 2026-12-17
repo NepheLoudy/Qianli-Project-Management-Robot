@@ -99,15 +99,16 @@ function buildAtTag(userId, name) {
 // 获取项目在指定人员字段下的成员列表（mentionField 即多维表格字段名，对应各播报群）
 // 优先用归并后的 effMembers（父项目负责人视为子项目也有他，见 projectService.buildEffMembers）；
 // 无归并数据（非 DDL 播报树节点）时回退项目自身字段。
-// mentionField='all'：owner + 四个组字段的并集（按 id 去重）——负责人群整合卡用。
+// mentionField='all'：owner + 组字段并集（按 id 去重，2026-12-17 起含 hwcontributers）——负责人群整合卡用。
 // 只认 owner 会把组字段负责人报成「未指派」、负责人本人也收不到 @（2026-09-25 曼波反馈）
 function allResponsibleMembers(project) {
   const fieldLists = project.effMembers
-    ? ['owner', 'contributers', 'dkyjcontributers', 'sjcontributers', 'xycontributers'].map(f => project.effMembers[f] || [])
+    ? ['owner', 'contributers', 'dkyjcontributers', 'hwcontributers', 'sjcontributers', 'xycontributers'].map(f => project.effMembers[f] || [])
     : [
         getFieldMembers(project, 'owner'),
         project.contributers || [],
         project.dkyjContributers || [],
+        project.hwContributers || [],
         project.sjContributers || [],
         project.xyContributers || [],
       ];
@@ -131,6 +132,7 @@ function getFieldMembers(project, mentionField) {
   const fieldMap = {
     contributers: project.contributers,
     dkyjcontributers: project.dkyjContributers,
+    hwcontributers: project.hwContributers,
     sjcontributers: project.sjContributers,
     xycontributers: project.xyContributers,
   };

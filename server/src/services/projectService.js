@@ -138,9 +138,11 @@ function recordToProject(record) {
     }
   }
 
-  // 解析4个人员字段，对应4个播报群
+  // 解析5个人员字段，对应播报群（2026-12-17 拆群：hwcontributers=硬件独立列，与 dkyj=电控并存；
+  // 存量行硬件人仍在 dkyjcontributers 混装，靠 memberGroups 部门过滤拆分）
   const contributers = parsePersonField(f.contributers);
   const dkyjContributers = parsePersonField(f.dkyjcontributers);
+  const hwContributers = parsePersonField(f.hwcontributers);
   const sjContributers = parsePersonField(f.sjcontributers);
   const xyContributers = parsePersonField(f.xycontributers);
 
@@ -152,6 +154,7 @@ function recordToProject(record) {
     ownerMembers,
     contributers,
     dkyjContributers,
+    hwContributers,
     sjContributers,
     xyContributers,
     ddl: f.ddl,
@@ -195,7 +198,7 @@ function isPlaceholderChildName(name) {
 // 播报归属成员字段（与播报群 mentionField / 看板人员字段对齐）；
 // 播报时每个项目的「有效成员」= 自身成员 ∪ 各祖先（父/爷…）同字段成员，按 id 去重——
 // 父项目负责人是总负责人，视为其名下所有子项目都有他；子项目自身负责人照旧（自身优先）
-const MEMBER_FIELD_NAMES = ['owner', 'contributers', 'dkyjcontributers', 'sjcontributers', 'xycontributers'];
+const MEMBER_FIELD_NAMES = ['owner', 'contributers', 'dkyjcontributers', 'hwcontributers', 'sjcontributers', 'xycontributers'];
 
 // item → 该字段原始成员列表（owner 在看板是 User 多选，完整列表用于父负责人归并；
 // ownerId/ownerName 单值语义保留给逾期确认等既有逻辑）
@@ -204,10 +207,11 @@ function membersOf(project, field) {
     if (project.ownerMembers && project.ownerMembers.length > 0) return project.ownerMembers;
     return project.ownerId ? [{ id: project.ownerId, name: project.ownerName || '' }] : [];
   }
-  if (field === 'contributers') return project.contributers;
-  if (field === 'dkyjcontributers') return project.dkyjContributers;
-  if (field === 'sjcontributers') return project.sjContributers;
-  if (field === 'xycontributers') return project.xyContributers;
+  if (field === 'contributers') return project.contributers || [];
+  if (field === 'dkyjcontributers') return project.dkyjContributers || [];
+  if (field === 'hwcontributers') return project.hwContributers || [];
+  if (field === 'sjcontributers') return project.sjContributers || [];
+  if (field === 'xycontributers') return project.xyContributers || [];
   return [];
 }
 
@@ -282,18 +286,35 @@ async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects
   // 父项目负责人归并：播报时父项目各人员字段的成员视为其名下所有子项目也有（自身优先，id 去重）
   buildEffMembers(allProjects);
 
-  // 硬件/电控拆群（2026-12-17）：memberGroups 配置的群共享同一字段（dkyj/hw 均读
-  // dkyjcontributers），按成员部门过滤 effMembers 对应字段——passesFilter（该群是否播）
-  // 与 bot.js buildMentionTags（卡内 @ 谁）走同一份数据，天然一致。
-  // options.memberGroups 由调用方（cron/chatService）从 broadcastGroups 条目透传。
-  if (options.memberGroups && options.memberGroups.length > 0 && filter !== 'all') {
+  // 硬件/电控拆群（2026-12-17）：memberGroups 配置的群按成员部门过滤 effMembers 对应
+  // 字段——passesFilter（该群是否播）与 bot.js buildMentionTags（卡内 @ 谁）走同一份
+  // 数据，天然一致。P0 修复后 hw 群主字段=hwcontributers（新行直分），
+  // fallbackFields（dkyjcontributers）承接存量混装行的硬件人——把 fallback 字段里
+  // 部门命中的成员并进主字段，两路合流后播报/@ 同源。
+  // options.memberGroups / options.fallbackFields 由调用方（cron/chatService）从
+  // broadcastGroups 条目透传。filter='all'（负责人整合卡）不过滤不并流。
+  if (filter !== 'all') {
     const groupMembership = require('./groupMembershipService');
-    for (const p of allProjects) {
-      if (!p.effMembers || !p.effMembers[filter]) continue;
-      p.effMembers = {
-        ...p.effMembers,
-        [filter]: await groupMembership.filterMembersByGroups(p.effMembers[filter], options.memberGroups),
-      };
+    const memberGroups = options.memberGroups;
+    const fallbackFields = (options.fallbackFields || []).filter(Boolean);
+    if ((memberGroups && memberGroups.length > 0) || fallbackFields.length > 0) {
+      for (const p of allProjects) {
+        if (!p.effMembers) continue;
+        let merged = [...(p.effMembers[filter] || [])];
+        const seen = new Set(merged.map(m => m.id).filter(Boolean));
+        // 过滤主字段（配了 memberGroups 才过滤；hwcontributers 字段本身即硬件专属可不滤）
+        if (memberGroups && memberGroups.length > 0) {
+          merged = await groupMembership.filterMembersByGroups(merged, memberGroups);
+        }
+        // 并入 fallback 字段里部门命中的存量成员（同款过滤）
+        for (const fb of fallbackFields) {
+          const fbMembers = await groupMembership.filterMembersByGroups(p.effMembers[fb] || [], memberGroups);
+          for (const m of fbMembers) {
+            if (m && m.id && !seen.has(m.id)) { merged.push(m); seen.add(m.id); }
+          }
+        }
+        p.effMembers = { ...p.effMembers, [filter]: merged };
+      }
     }
   }
 
@@ -326,10 +347,13 @@ async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects
 
   // 各播报群对应的人员字段判断（mentionField 即多维表格字段名）；
   // 用归并后的 effMembers：父项目负责人在该字段 → 其名下未自配该字段的子项目也进本群播报
+  // 2026-12-17 拆群 P0 修复：hw 群独立字段 hwcontributers（新行），dkyj=电控（存量混装行
+  // 的硬件人仍走 dkyjcontributers + memberGroups 部门过滤，双保险并存）
   const mentionFieldChecks = {
     owner: item => (item.effMembers?.owner || []).length > 0,
     contributers: item => (item.effMembers?.contributers || []).length > 0,
     dkyjcontributers: item => (item.effMembers?.dkyjcontributers || []).length > 0,
+    hwcontributers: item => (item.effMembers?.hwcontributers || []).length > 0,
     sjcontributers: item => (item.effMembers?.sjcontributers || []).length > 0,
     xycontributers: item => (item.effMembers?.xycontributers || []).length > 0,
   };

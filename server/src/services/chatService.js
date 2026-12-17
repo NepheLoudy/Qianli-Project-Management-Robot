@@ -92,7 +92,12 @@ async function handleDutyForward(payload) {
   try {
     const res = await fetch(`${config.duty.serviceUrl}/api/chat/command`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        // X-API-Token（duty-bot 2026-12-17 起对 command 端点挂 requireApiToken，本头随批先上；
+        // approval 转发同款全局共享值）
+        'X-API-Token': process.env.API_TOKEN || '',
+      },
       body: JSON.stringify(payload),
       // 15s（2026-09-19，原 8s）：请假/看板等链路含多趟表读写+私信，常规就 >8s——
       // 杨杨文琦 09-18 请假登记成功但回执超时，用户侧误判失败连试 3 次；
@@ -549,6 +554,7 @@ async function handleTestDDLCommand(args, chatCtx, chatType) {
     const { overdue, urgent, week, paused } = await projectService.getDDLForBroadcastWithHierarchy(mentionField, allProjects, {
       // 硬件/电控拆群（2026-12-17）：/test-ddl 补发卡与正式卡同口径（dkyj/hw 按部门过滤）
       memberGroups: chatCtx?.memberGroups || null,
+      fallbackFields: chatCtx?.fallbackFields || null,
     });
 
     // 与正式播报取同一份「未结单工单」分栏数据（分组失败降级共用，再失败不含分栏），
