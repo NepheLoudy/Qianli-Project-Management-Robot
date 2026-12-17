@@ -1060,7 +1060,7 @@
 - 生产 .env：HW_WEBHOOK_URL/HW_CHAT_ID/PM_USER_GROUPS（空，兜底生效）已配，备份 .env.bak-20261217-dkyj-split（项目外语义，gitignore 加 .env.bak*）。
 - 部署：2026-12-17 20:1x npm run push 上线；启动补跑实测「扫描 29 · 更新 18 · 人工锁定 1 · 首轮沿用 2」；health 200；cron 三任务排程正常（09:40 重算/10:00 负责人卡/12:05 主播报）。error log 一条启动期优先级重算 timeout 为飞书 API 瞬时抖动，当日标记未落、次日 09:40 自动补算（降级机制按设计生效）。
 
-## v147 · 2026-12-18 · 随本提交落地 · feat
+## v147 · 2026-12-18 · fd6ef2e · feat
 
 **钉行映射热改窗口 + registry 交叉校验工具化（2026-12-18 迭代批，evt_036 backlog 落地）**
 
