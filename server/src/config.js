@@ -1,8 +1,11 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
-// 播报群配置：4个群对应多维表格的4个人员字段，每个群只播报对应字段有人的项目
-// 对应人员字段：owner / dkyjcontributers / sjcontributers / xycontributers
+// 播报群配置：群对应多维表格的人员字段，每个群只播报对应字段有人的项目
+// 对应人员字段：owner / dkyjcontributers（电控+硬件混装）/ sjcontributers / xycontributers
+// 2026-12-17 硬件/电控拆群：dkyj（老群=电控）与 hw（新群=硬件）共享同一字段
+// dkyjcontributers，靠 memberGroups 按成员部门拆分归属（groupMembershipService）；
+// memberGroups 留空 = 不过滤（owner/sj/xy 群全字段播报）。
 const broadcastGroups = [
   {
     key: 'owner',
@@ -10,13 +13,24 @@ const broadcastGroups = [
     chatId: process.env.OWNER_CHAT_ID || process.env.CHAT_CHAT_ID || '',
     webhookUrl: process.env.OWNER_WEBHOOK_URL || process.env.BOT_WEBHOOK_URL || '',
     mentionField: 'owner',
+    memberGroups: null,
   },
   {
     key: 'dkyj',
-    label: 'dkyj组',
+    label: 'dkyj组（电控）',
     chatId: process.env.DKYJ_CHAT_ID || '',
     webhookUrl: process.env.DKYJ_WEBHOOK_URL || '',
     mentionField: 'dkyjcontributers',
+    memberGroups: ['电控组'],
+  },
+  {
+    // 硬件群（2026-12-17 新接入，曼波给）：与 dkyj 同字段，按部门=硬件组拆分
+    key: 'hw',
+    label: 'hw组（硬件）',
+    chatId: process.env.HW_CHAT_ID || '',
+    webhookUrl: process.env.HW_WEBHOOK_URL || '',
+    mentionField: 'dkyjcontributers',
+    memberGroups: ['硬件组'],
   },
   {
     key: 'sj',
@@ -24,6 +38,7 @@ const broadcastGroups = [
     chatId: process.env.SJ_CHAT_ID || '',
     webhookUrl: process.env.SJ_WEBHOOK_URL || '',
     mentionField: 'sjcontributers',
+    memberGroups: null,
   },
   {
     key: 'xy',
@@ -31,6 +46,7 @@ const broadcastGroups = [
     chatId: process.env.XY_CHAT_ID || '',
     webhookUrl: process.env.XY_WEBHOOK_URL || '',
     mentionField: 'xycontributers',
+    memberGroups: null,
   },
 ];
 
@@ -132,6 +148,16 @@ module.exports = {
     manualHoldDays: parseInt(process.env.PRIORITY_MANUAL_HOLD_DAYS || '7', 10),
     // 状态文件（记录自动写入值与人工锁定；默认项目根，可外迁项目外）
     stateFile: process.env.PRIORITY_STATE_FILE || '',
+    // 立项时间（=表 createdAt，2026-12-17 曼波需求纳入计算）：
+    // A 分量（进度压力/老化 0~10）分档天数——有 DDL 按时间消耗比 p 给分，
+    // 无 DDL 按立项年龄给分（≥agingMid 天 3 分 / ≥agingLong 天 7 分 / ≥agingMax 天 10 分）
+    agingMidDays: parseInt(process.env.PRIORITY_AGING_MID_DAYS || '14', 10),
+    agingLongDays: parseInt(process.env.PRIORITY_AGING_LONG_DAYS || '30', 10),
+    agingMaxDays: parseInt(process.env.PRIORITY_AGING_MAX_DAYS || '60', 10),
+    // 状态兜底：无 DDL 且立项 ≥ 无DdlAgedDays 天 → 档位至少 medium
+    agedNoDdlFloorDays: parseInt(process.env.PRIORITY_AGED_NO_DDL_FLOOR_DAYS || '30', 10),
+    // A 分量启用开关（关掉 = 恢复 2026-12-03 口径，不含立项时间）
+    agingEnabled: process.env.PRIORITY_AGING_ENABLED !== '0',
   },
   printServer: {
     url: process.env.PRINT_SERVER_URL || 'http://localhost:3001',

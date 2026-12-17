@@ -273,6 +273,64 @@ function mk(over = {}) {
     ok(names.indexOf('高挤压件') < names.indexOf('单件者'), 'H6 名下多件迫近的人排前（挤压度抬分）');
   }
 
+  console.log('== I. 立项时间入算（2026-12-17 aging A 分量）==');
+  {
+    // mk 的 createdAt 固定 NOW-30d：
+    // I1 无 DDL + 立项 30 天 → A=7（agingLong 档）
+    const noDdl = mk({ id: 'age1', priority: 'low', owner: 'ou_a', ownerName: '陈夏菲' });
+    noDdl.ddl = '';
+    const s1 = computePriorityScores([noDdl], NOW).get('age1');
+    ok(s1.agingScore === 7, `I1 无 DDL 立项 30 天 → A=7（实测 ${s1.agingScore}）`);
+
+    // I2 无 DDL + 立项 30 天 → 档位兜底至少 medium
+    ok(s1.level !== 'low', `I2 无 DDL 立项 ≥30 天 → 至少 medium（实测 ${s1.level}）`);
+
+    // I3 无 DDL + 立项 60 天+ → A=10
+    const aged = mk({ id: 'age2', priority: 'low', owner: 'ou_a', ownerName: '陈夏菲' });
+    aged.ddl = ''; aged.createdAt = NOW - 61 * DAY;
+    const s2 = computePriorityScores([aged], NOW).get('age2');
+    ok(s2.agingScore === 10, `I3 无 DDL 立项 61 天 → A=10（实测 ${s2.agingScore}）`);
+
+    // I4 有 DDL 未逾期 + 窗口烧过八成 → A=5（立项 48 天、DDL 还剩 11 天：p=48/59>0.8）
+    const p80 = mk({ id: 'age3', priority: 'low', owner: 'ou_a', ownerName: '陈夏菲' });
+    p80.ddl = NOW + 11 * DAY; p80.createdAt = NOW - 48 * DAY; // p = 48/59 ≈ 0.813
+    const s3 = computePriorityScores([p80], NOW).get('age3');
+    ok(s3.agingScore === 5, `I4 DDL 窗口烧过八成 → A=5（实测 ${s3.agingScore}）`);
+
+    // I5 已逾期项目 A 不叠加（逾期由 T 独占）
+    const od = mk({ id: 'age4', priority: 'medium', owner: 'ou_a', ownerName: '陈夏菲' });
+    od.ddl = NOW - 2 * DAY;
+    const s4 = computePriorityScores([od], NOW).get('age4');
+    ok(s4.agingScore === 0, `I5 已逾期 → A=0（T 独占，实测 ${s4.agingScore}）`);
+
+    // I6 createdAt 缺失 → A=0（历史脏数据不加戏）
+    const dirty = mk({ id: 'age5', priority: 'low', owner: 'ou_a', ownerName: '陈夏菲' });
+    dirty.ddl = ''; dirty.createdAt = 0;
+    const s5 = computePriorityScores([dirty], NOW).get('age5');
+    ok(s5.agingScore === 0, `I6 createdAt 缺失 → A=0（实测 ${s5.agingScore}）`);
+
+    // I7 PRIORITY_AGING_ENABLED=0 → 整体关闭
+    const prevAging = config.priority.agingEnabled;
+    config.priority.agingEnabled = false;
+    const off = mk({ id: 'age6', priority: 'low', owner: 'ou_a', ownerName: '陈夏菲' });
+    off.ddl = '';
+    const s6 = computePriorityScores([off], NOW).get('age6');
+    ok(s6.agingScore === 0, 'I7 AGING_ENABLED=0 → A 关闭');
+    config.priority.agingEnabled = prevAging;
+  }
+
+  console.log('== J. 同分同 DDL 立项早者排前（tie-breaker）==');
+  {
+    const projects = [
+      mk({ id: 'old', name: '老项目', ddl: d(-2), priority: 'medium', owner: 'ou_a', ownerName: '陈夏菲' }),
+      mk({ id: 'new', name: '新项目', ddl: d(-2), priority: 'medium', owner: 'ou_a', ownerName: '陈夏菲' }),
+    ];
+    projects[1].createdAt = NOW - 5 * DAY; // 新立项
+    const data = await realProjectService.getDDLForBroadcastWithHierarchy('owner', projects.map(p => ({ ...p })));
+    const names = data.overdue.map(n => n.name);
+    ok(names.indexOf('老项目') < names.indexOf('新项目'), 'J1 同分同 DDL → 立项早者排前');
+  }
+
   console.log(`\n${pass} 项断言全过 ✅`);
   if (fs.existsSync(STATE_FILE)) fs.rmSync(STATE_FILE);
 })().catch(err => {

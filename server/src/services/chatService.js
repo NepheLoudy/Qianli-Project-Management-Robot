@@ -546,7 +546,10 @@ async function handleTestDDLCommand(args, chatCtx, chatType) {
     const mentionField = chatCtx?.mentionField || 'owner';
     const webhookUrl = chatCtx?.webhookUrl;
 
-    const { overdue, urgent, week, paused } = await projectService.getDDLForBroadcastWithHierarchy(mentionField, allProjects);
+    const { overdue, urgent, week, paused } = await projectService.getDDLForBroadcastWithHierarchy(mentionField, allProjects, {
+      // 硬件/电控拆群（2026-12-17）：/test-ddl 补发卡与正式卡同口径（dkyj/hw 按部门过滤）
+      memberGroups: chatCtx?.memberGroups || null,
+    });
 
     // 与正式播报取同一份「未结单工单」分栏数据（分组失败降级共用，再失败不含分栏），
     // 保证 /test-ddl 补发卡与正式卡等价（否则补出来的卡缺工单分栏与意外暂停区块）

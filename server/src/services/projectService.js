@@ -76,6 +76,7 @@ async function getDDLAlerts(days = 7) {
         priority: p.priority,
         status: p.status || 'in_progress',
         category: p.category || '其他',
+        createdAt: p.createdAt || null,
         priorityScore: (scoreMap.get(p.id) || {}).score ?? 0,
       };
     })
@@ -84,7 +85,9 @@ async function getDDLAlerts(days = 7) {
   return alerts.sort((a, b) => {
     const diff = (b.priorityScore || 0) - (a.priorityScore || 0);
     if (diff !== 0) return diff;
-    return a.daysLeft - b.daysLeft;
+    if (a.daysLeft !== b.daysLeft) return a.daysLeft - b.daysLeft;
+    // tie-breaker：同分同 DDL → 立项早者优先（2026-12-17 立项时间入算）
+    return (Number(a.createdAt) || Infinity) - (Number(b.createdAt) || Infinity);
   });
 }
 
@@ -262,7 +265,7 @@ async function getProjectsWithEffMembers() {
   return buildEffMembers(projects);
 }
 
-async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects = null) {
+async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects = null, options = {}) {
   const projects = preloadedProjects || await getProjects();
   const now = dayjs();
   const alertDays = config.ddl.alertDays;
@@ -279,6 +282,21 @@ async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects
   // 父项目负责人归并：播报时父项目各人员字段的成员视为其名下所有子项目也有（自身优先，id 去重）
   buildEffMembers(allProjects);
 
+  // 硬件/电控拆群（2026-12-17）：memberGroups 配置的群共享同一字段（dkyj/hw 均读
+  // dkyjcontributers），按成员部门过滤 effMembers 对应字段——passesFilter（该群是否播）
+  // 与 bot.js buildMentionTags（卡内 @ 谁）走同一份数据，天然一致。
+  // options.memberGroups 由调用方（cron/chatService）从 broadcastGroups 条目透传。
+  if (options.memberGroups && options.memberGroups.length > 0 && filter !== 'all') {
+    const groupMembership = require('./groupMembershipService');
+    for (const p of allProjects) {
+      if (!p.effMembers || !p.effMembers[filter]) continue;
+      p.effMembers = {
+        ...p.effMembers,
+        [filter]: await groupMembership.filterMembersByGroups(p.effMembers[filter], options.memberGroups),
+      };
+    }
+  }
+
   // 优先级自动评分（2026-12-03）：只用于栏内排序，不播报；
   // 与每日写表的 priorityService 同一纯函数，口径一致
   const scoreMap = priorityService.computePriorityScores(allProjects, now.valueOf());
@@ -286,14 +304,19 @@ async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects
     p.priorityScore = (scoreMap.get(p.id) || {}).score || 0;
   });
 
-  // 树内排序：分数高的在前（同分按 DDL 近的在前），让「最该先处理」浮到各栏顶部
+  // 树内排序：分数高的在前（同分按 DDL 近的在前，再同按立项早的在前——老项目先曝光
+  // 2026-12-17 立项时间入算），让「最该先处理」浮到各栏顶部
   function sortTreeByPriority(items) {
     items.sort((a, b) => {
       const diff = (b.priorityScore || 0) - (a.priorityScore || 0);
       if (diff !== 0) return diff;
       const aDays = a.daysLeft === null || a.daysLeft === undefined ? Infinity : a.daysLeft;
       const bDays = b.daysLeft === null || b.daysLeft === undefined ? Infinity : b.daysLeft;
-      return aDays - bDays;
+      if (aDays !== bDays) return aDays - bDays;
+      // tie-breaker：同分同 DDL 距离 → 立项早者优先（无立项时间视为最新）
+      const aCreated = Number(a.createdAt) || Infinity;
+      const bCreated = Number(b.createdAt) || Infinity;
+      return aCreated - bCreated;
     });
     items.forEach(item => { if (item.children && item.children.length) sortTreeByPriority(item.children); });
     return items;

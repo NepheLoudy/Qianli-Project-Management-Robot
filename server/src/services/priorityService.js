@@ -11,12 +11,18 @@ const bitable = require('../feishu/bitable');
 // 播报卡片不再念优先级（版面交给时效/截止信息），优先级只留在项目表与运维台，
 // 用于排序与团队负载权重。
 //
-// 评分 = 时效压力 T（0~65）+ 本人挤压度 P（0~30）+ 卡点 K（0~9），封顶 100。
+// 评分 = 时效压力 T（0~65）+ 本人挤压度 P（0~30）+ 卡点 K（0~9）+ 进度压力 A（0~10），
+// 封顶 100。
 //   T：逾期天数/剩余天数分档——逾期越久越高，2 天内到期次之，两周外基本为低。
 //   P：取项目全部有效成员（effMembers 五字段并集，含父负责人归并）中压力最大者——
 //      「一个名字名下同时有多件迫近逾期」时，每件都抬高（用户举例口径），
 //      同时进行项目总数再做小幅加权。
 //   K：待认领（waiting）+6；父项目名下有未收尾子项目 +1/个（封顶 3）。
+//   A（2026-12-17 立项时间入算，曼波需求「创建时间=立项时间」）：进度压力/老化——
+//      有 DDL 按时间消耗比 p=已耗÷(立项→DDL 全窗) 给分（p≤0.5→0 / ≤0.8→2 / >0.8→5，
+//      与 workloadService.timePressureW 同款口径）；无 DDL 按立项年龄给分
+//      （≥agingMid 3 分 / ≥agingLong 7 分 / ≥agingMax 10 分）——抓「立项很久却躺低档」。
+//      PRIORITY_AGING_ENABLED=0 可整体关闭（恢复 2026-12-03 口径）。
 //
 // 升降档带滞回（升档 70/36，保档 60/30）防每日重算抖动；
 // 逾期 ≥3 天兜底至少 medium。
@@ -40,7 +46,6 @@ const SCORE_HIGH_RAISE = 70;
 const SCORE_HIGH_HOLD = 60;
 const SCORE_MEDIUM_RAISE = 36;
 const SCORE_MEDIUM_HOLD = 30;
-
 // 状态文件默认放项目根（部署只清 server/，状态不随发布丢失）；
 // 生产可用 PRIORITY_STATE_FILE 外迁到 hub-data
 const STATE_FILE = config.priority.stateFile
@@ -109,6 +114,35 @@ function blockScore(project, unfinishedChildren) {
   if (project.status === 'waiting') k += 6;
   k += Math.min(unfinishedChildren, 3);
   return Math.min(k, 9);
+}
+
+/**
+ * 进度压力 A（0~10，2026-12-17 立项时间入算）：立项时间=表 createdAt。
+ * 有 DDL 且未逾期：p = (now-created)/(ddl-created)，已耗过半 0 分、超八成 2 分、
+ *   逼近 5 分（时间窗快烧完但 DDL 还没进 T 的高分区——比如 DDL 还剩 9~14 天的远窗项目）。
+ *   已逾期不叠 A——逾期惩罚由 T 独占（T 已 50~65 封顶，再叠 A 属双重计压）。
+ * 无 DDL：按立项年龄 3/7/10 分递进（长期挂着没 DDL 的项目不该永远躺低档）。
+ * createdAt 缺失（历史脏数据）→ 0 分，不加戏。
+ */
+function agingScore(createdMs, ddlMs, nowMs) {
+  const cfg = config.priority;
+  if (!cfg.agingEnabled) return 0;
+  const created = Number(createdMs) || 0;
+  if (!created) return 0;
+  const ageDays = (nowMs - created) / DAY_MS;
+  if (ddlMs) {
+    if (nowMs >= ddlMs) return 0; // 已逾期：T 独占惩罚
+    const total = ddlMs - created;
+    if (total <= 0) return 0; // DDL 早于立项（脏数据）不加分
+    const p = (nowMs - created) / total;
+    if (p > 0.8) return 5;
+    if (p > 0.5) return 2;
+    return 0;
+  }
+  if (ageDays >= cfg.agingMaxDays) return 10;
+  if (ageDays >= cfg.agingLongDays) return 7;
+  if (ageDays >= cfg.agingMidDays) return 3;
+  return 0;
 }
 
 /**
@@ -181,11 +215,21 @@ function computePriorityScores(projects, nowMs = Date.now()) {
       pScore = Math.max(pScore, pressureScore(stat.hot, stat.active));
     }
     const k = blockScore(p, unfinishedChildren.get(p.id) || 0);
-    const score = Math.min(100, Math.round(t + pScore + k));
+    const ddlMs = p.ddl && dayjs(p.ddl).isValid() ? dayjs(p.ddl).valueOf() : null;
+    const a = agingScore(p.createdAt, ddlMs, nowMs);
+    const score = Math.min(100, Math.round(t + pScore + k + a));
 
     let level = decideLevel(score, p.priority);
     // 逾期 ≥3 天兜底至少 medium（长期挂着的项目不该以低优先静默）
     if (daysLeft !== null && daysLeft <= -3 && LEVEL_RANK[level] < LEVEL_RANK.medium) {
+      level = 'medium';
+    }
+    // 无 DDL 且立项已久兜底至少 medium（2026-12-17 立项时间入算：远期无时限项目
+    // T 恒为 10 分躺低档，A 分量给分 + 状态兜底双保险）
+    const createdMs = Number(p.createdAt) || 0;
+    if (ddlMs === null && createdMs
+      && (nowMs - createdMs) / DAY_MS >= config.priority.agedNoDdlFloorDays
+      && LEVEL_RANK[level] < LEVEL_RANK.medium) {
       level = 'medium';
     }
 
@@ -195,6 +239,7 @@ function computePriorityScores(projects, nowMs = Date.now()) {
       timeScore: t,
       pressureScore: pScore,
       blockScore: k,
+      agingScore: a,
       daysLeft,
       overdueDays: daysLeft !== null && daysLeft < 0 ? -daysLeft : 0,
     });
@@ -374,6 +419,7 @@ module.exports = {
   STATE_FILE,
   timeScore,
   pressureScore,
+  agingScore,
   decideLevel,
   computePriorityScores,
   planPriorityUpdates,

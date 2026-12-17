@@ -1,0 +1,173 @@
+const config = require('../config');
+const { requestAPI } = require('../feishu/client');
+
+// ============================================================
+// 群成员部门归属（2026-12-17 硬件/电控拆群，曼波需求）
+//
+// 背景：硬件组与电控组分群了，但项目看板的 dkyjcontributers 字段仍是
+// 电控+硬件混装（ticket-bot 接单/搬运照旧写这一列）。拆分发生在播报
+// 分发层：dkyj（老群=电控）与 hw（新群=硬件）两个 broadcastGroup 共享
+// mentionField=dkyjcontributers，各带 memberGroups=['电控组']/['硬件组']，
+// 播报归属与卡内 @ 都按成员部门过滤。
+//
+// 人员匹配双重兜底（最终分发以部门为准）：
+//   ① PM_USER_GROUPS 手动映射（姓名/open_id:组别名，逗号分隔）——最高优先，
+//      通讯录查不到的人（如外部协作/部门名不规范）靠它钉行；
+//   ② 飞书通讯录部门（带进程级缓存；部门名归一化：「硬件梯队」等效「硬件组」）；
+//   ③ 兜底：解析不出 → 归老群（电控组），保持原 dkyj 群语义，行为不回退。
+//
+// 失败不写负缓存（与 ticket-bot personFields 同款口径）：瞬时 API 抖动
+// 不能让成员整个进程生命周期归属错误。
+// ============================================================
+
+// 部门名归一化：按关键字映射到标准组别名（命中优先级=数组顺序）
+const GROUP_NAME_KEYWORDS = [
+  ['硬件', '硬件组'],
+  ['电控', '电控组'],
+  ['机械', '机械组'],
+  ['视觉', '视觉组'],
+  ['宣运', '宣运组'],
+  ['管理层', '管理层'],
+];
+
+function normalizeGroupName(name) {
+  const s = String(name || '').trim();
+  if (!s) return s;
+  for (const [kw, std] of GROUP_NAME_KEYWORDS) {
+    if (s.includes(kw)) return std;
+  }
+  return s;
+}
+
+// 标准组别全集：归一化后不在此列的部门名（如「正式」）视为「识别不出组别」，
+// 落兜底归老群——不把无关部门原样透传成归属
+const KNOWN_GROUPS = new Set(['硬件组', '电控组', '机械组', '视觉组', '宣运组', '管理层']);
+
+// 解析 "姓名或open_id:组别名,..." → Map（同 ticket-bot USER_GROUPS 格式）
+function parseUserGroups(value) {
+  const map = new Map();
+  for (const item of String(value || '').split(',')) {
+    const p = item.trim();
+    if (!p) continue;
+    const idx = p.indexOf(':');
+    if (idx <= 0) continue;
+    const k = p.slice(0, idx).trim();
+    const v = p.slice(idx + 1).trim();
+    if (k && v) map.set(k, v);
+  }
+  return map;
+}
+
+const manualGroups = parseUserGroups(process.env.PM_USER_GROUPS);
+const userDeptCache = new Map();
+const deptNameCache = new Map();
+
+/**
+ * 通过飞书通讯录查询人员的部门名（归一化后返回）
+ */
+async function getUserGroupsFromContact(openId) {
+  if (!openId) return [];
+  if (userDeptCache.has(openId)) return userDeptCache.get(openId);
+
+  try {
+    const u = await requestAPI(
+      'GET',
+      `/contact/v3/users/${openId}?user_id_type=open_id&department_id_type=department_id`
+    );
+    if (u.code !== 0) throw new Error(`${u.msg} (code: ${u.code})`);
+
+    const deptIds = u.data?.user?.department_ids || [];
+    const groupNames = [];
+    for (const deptId of deptIds) {
+      let deptName = deptNameCache.get(deptId);
+      if (deptName === undefined) {
+        const d = await requestAPI('GET', `/contact/v3/departments/${deptId}?department_id_type=department_id`);
+        if (d.code !== 0) throw new Error(`${d.msg} (code: ${d.code})`);
+        deptName = d.data?.department?.name || '';
+        deptNameCache.set(deptId, deptName);
+      }
+      if (deptName) groupNames.push(normalizeGroupName(deptName));
+    }
+
+    userDeptCache.set(openId, groupNames);
+    return groupNames;
+  } catch (err) {
+    // 失败不写缓存：瞬时抖动的负缓存会让成员归属错群直到重启
+    console.warn(`[成员归属] 通讯录查询部门失败（不缓存，下次重试）: ${err.message}`);
+    return [];
+  }
+}
+
+/**
+ * 解析单个成员的组别（双重兜底）：
+ * ① PM_USER_GROUPS 手动映射 → ② 通讯录部门（归一化）→ ③ 兜底 '电控组'（老群语义）
+ * @param {{id: string, name: string}|null} person
+ * @returns {Promise<string[]>}
+ */
+async function resolveMemberGroups(person) {
+  // ① 手动映射
+  if (person) {
+    for (const key of [person.id, person.name]) {
+      if (key && manualGroups.has(key)) return [manualGroups.get(key)];
+    }
+  }
+  // ② 通讯录部门（归一化后仅保留标准组别；「正式」等无关部门不算命中）
+  if (person?.id) {
+    const contact = await getUserGroupsFromContact(person.id);
+    const known = contact.filter((g) => KNOWN_GROUPS.has(g));
+    if (known.length > 0) return known;
+  }
+  // ③ 兜底：归老群（电控）——保持原 dkyj 群语义
+  return ['电控组'];
+}
+
+/**
+ * 成员 → 组别集合（进程级缓存，避免每次播报逐人查通讯录）。
+ * 组别解析结果与部门查询共用缓存；PM_USER_GROUPS 命中不占部门缓存。
+ */
+const memberGroupsCache = new Map();
+
+async function memberGroupsOf(person) {
+  if (!person || !person.id) return resolveMemberGroups(person);
+  if (memberGroupsCache.has(person.id)) return memberGroupsCache.get(person.id);
+  const groups = await resolveMemberGroups(person);
+  memberGroupsCache.set(person.id, groups);
+  return groups;
+}
+
+// 缓存清除（桩测试/运维用）
+function clearCaches() {
+  userDeptCache.clear();
+  deptNameCache.clear();
+  memberGroupsCache.clear();
+}
+
+/**
+ * 过滤字段成员列表：只留组别命中 memberGroups 的成员。
+ * 兜底语义（resolveMemberGroups ③）保证解析不出的人归 '电控组'——
+ * 因此 dkyj 群（memberGroups=['电控组']）永远能看到解析不出的人（行为不回退）。
+ * @param {Array<{id, name}>} members 字段成员（effMembers 已归并父负责人）
+ * @param {string[]|null} memberGroups 目标群组别清单（null/空 = 不过滤）
+ * @returns {Promise<Array>} 命中成员
+ */
+async function filterMembersByGroups(members, memberGroups) {
+  if (!memberGroups || memberGroups.length === 0) return members || [];
+  const wanted = new Set(memberGroups);
+  const out = [];
+  for (const m of members || []) {
+    if (!m || !m.id) continue;
+    const groups = await memberGroupsOf(m);
+    if (groups.some((g) => wanted.has(g))) out.push(m);
+  }
+  return out;
+}
+
+module.exports = {
+  normalizeGroupName,
+  GROUP_NAME_KEYWORDS,
+  parseUserGroups,
+  resolveMemberGroups,
+  memberGroupsOf,
+  filterMembersByGroups,
+  clearCaches,
+};
