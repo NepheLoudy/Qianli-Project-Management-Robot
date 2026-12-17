@@ -14,7 +14,7 @@
 
 ### 2. 群机器人 DDL 播报（4 群分组 + 负责人群整合）
 - 每天 12:05 自动播报 DDL 情况（2026-09-19 起，与 duty-bot 12:00 值日播报错峰防 bitable 限频）
-- **4 个播报群对应 4 个人员字段**：owner 群 / dkyj 组 / sj 组 / xy 组
+- **播报群对应人员字段**：owner 群 / dkyj 组（电控）/ **hw 组（硬件，2026-12-17 拆群新增）** / sj 组 / xy 组——dkyj 与 hw 共享 dkyjcontributers 字段，按成员部门过滤（groupMembershipService 双重兜底：PM_USER_GROUPS → 通讯录部门归一化 → 解析不出兜底归电控老群）
 - 每个群只播报「对应人员字段有人的项目」，避免重复通知
 - **负责人群整合播报（2026-09-22 起；2026-10-13 拆为独立 10:00 定时）**：每天 **10:00**（`LEADER_CRON_SCHEDULE`，先于 12:05 各群常规卡）把**逾期 + 临期（`DDL_ALERT_DAYS` 内）**跨播报群汇总（各人员字段并集，不分群口径）在负责人群播一遍，卡头 **@ 指定负责人**（`LEADER_MENTION_OPEN_ID/MENTION_NAME`，现=贺韵洁，open_id 已过通讯录核验；2026-12-01 人事变动接替章子赫）；只含逾期/临期两栏（周概览/工单分栏/语录不上此卡），两栏全空当日不发送；与主播报**各自独立当日标记**（互不阻塞互不去重），失败重试同主播报口径（限频+瞬时网络退避）
 - **父项目负责人归并**（v62）：父项目负责人是总负责人，播报时其各人员字段的成员视为名下**所有子项目**也有他——子项目自身负责人维持原有逻辑（自身成员优先），父项目成员沿父子链归并进子项目后按人去重；归并只作用于播报归属与卡片 @，不改写看板数据
@@ -302,7 +302,7 @@ FEISHU_USE_LONG_CONNECTION=false
 # 机器人名称
 BOT_NAME=爆米花机-对话型
 
-# === 4 个播报群（对应 4 个人员字段）===
+# === 播报群（对应人员字段；hw=硬件群 2026-12-17 拆群新增，与 dkyj 共享 dkyjcontributers）===
 OWNER_WEBHOOK_URL=owner群机器人webhook
 OWNER_CHAT_ID=owner群聊ID
 
@@ -380,7 +380,7 @@ npm start
 
 ### 六、配置群机器人
 
-1. 在 4 个播报群中分别添加「自定义机器人」
+1. 在各播报群中分别添加「自定义机器人」（owner/dkyj=电控群/hw=硬件群/sj/xy）
 2. 记录各群的 Webhook 地址和群聊 ID
 3. 分别填入 `.env` 的 `OWNER_/DKYJ_/SJ_/XY_` 对应变量
 4. 将应用（机器人本体）添加到需要对话/监听回复的群
@@ -487,9 +487,10 @@ node server/scripts/stub-test-quiet-flush.js    # 晚间静默冲刷（积压冲
 node server/scripts/stub-test-print-forward.js  # hub 打印指令转发契约（/print-* 转发，mock bot + 捕获 fetch 载荷，不触打印服务）
 node server/scripts/stub-test-unconfirmed-threshold.js  # unconfirmed 阈值单一真相源（API 回传值 > ASSIGN_NUDGE_HOURS > 默认——2026-11-05 全量审查批）
 node server/scripts/stub-test-plaza-env.js   # plaza 配置纯 env fail-closed（2026-11-25 审查批）
-node server/scripts/stub-test-priority.js   # 项目优先级自动评估（时效/挤压度/卡点边界·滞回升降档·人工锁定 7 天·首轮接管只升不降·写表失败降级·卡片不再播优先级+子行去组名前缀+栏内按分排序——2026-12-03）
+node server/scripts/stub-test-priority.js   # 项目优先级自动评估（时效/挤压度/卡点边界·滞回升降档·人工锁定 7 天·首轮接管只升不降·写表失败降级·卡片不再播优先级+子行去组名前缀+栏内按分排序·立项时间 aging A 分量+无 DDL 30 天兜底+同分立项早者排前——2026-12-03/2026-12-17）
+node server/scripts/stub-test-group-split.js # 硬件/电控拆群成员归属过滤（双重兜底链/拆分过滤/播报归属端到端——2026-12-17）
 ```
-十六套（push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
+十七套（push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
 
 ### 注意事项
 1. 确保飞书应用已开通相应权限
@@ -509,6 +510,7 @@ pm2 startup
 
 ### v1.6.0
 - 播报群扩展为 4 个（owner / dkyj / sj / xy），对应 4 个人员字段，逐群只播报相关项目
+- 2026-12-17：新增 hw 硬件群（v144）——dkyj/hw 共享 dkyjcontributers 按部门拆分；优先级评分新增立项时间 A 分量（0~10）与无 DDL 立项≥30 天 medium 兜底；排序同分立项早者排前
 - DDL 播报仅针对 `in_progress` 和 `waiting` 状态
 - 同一 webhook / 群聊 ID 自动去重，修复机械组重复播报问题
 - 新增会议卡片提醒：监听机器人所在所有群，检测到会议卡片自动 @所有人
