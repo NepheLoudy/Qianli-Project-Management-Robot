@@ -850,13 +850,16 @@ async function processChatMessage(event) {
     }
   }
 
-  const cmd = parseCommand(text);
+  // 「已取件」中文别名（v158 免码快捷取件，2026-12-17 审查 P1-1 补 hub 断链）：
+  // parseCommand 只认 / 前缀，中文词在进指令分支前归一化为 /picked
+  const normalizedText = /^已取件(s+S*)?$/.test(text.trim()) ? text.trim().replace(/^已取件/, '/picked') : text;
+  const cmd = parseCommand(normalizedText);
   if (cmd) {
     // 私聊白名单豁免（2026-10-29，按曼波令）：打印域两条自助指令必须在私聊可用——
     //   · /print-bind   绑定打印进程私信（鸡生蛋：白名单要求先有 open_id，而拿 open_id 只能私聊发码）
     //   · /print-pickup 取件回执（打印完成私信里带取件码，回一条即回执 + 清机端状态）
     // 仅这两条，其余指令私聊规则不变。
-    const p2pExempt = cmd.command === '/print-bind' || cmd.command === '/print-pickup';
+    const p2pExempt = cmd.command === '/print-bind' || cmd.command === '/print-pickup' || cmd.command === '/picked';
     if (!isGroup && !p2pExempt && !isP2pCommandAllowed(senderId, message.chat_id)) {
       // 铁律：指令只在群里触发并回复到对应群；私聊指令仅白名单账号（管理员）可用
       console.log('[对话服务] 拒绝私聊指令:', cmd.command, 'sender:', senderId || '未知', 'chat_id:', message.chat_id);
@@ -891,6 +894,10 @@ async function processChatMessage(event) {
           replyText = lotteryDraw.text;
         } else if (cmd.command.startsWith('/print-')) {
           replyText = await handlePrintCommand(cmd.command, cmd.args, senderId);
+        } else if (cmd.command === '/picked') {
+          // v158「已取件」快捷取件（免码，senderId 反查名下待取件单）——bambu chatService.js
+          // 注册表内置 /picked 与 /已取件；审查 P1-1（2026-12-17）补 hub 断链
+          replyText = await handlePrintCommand('/picked', cmd.args, senderId);
         } else {
           replyText = `❌ 未知指令：${cmd.command}\n发送 /help 查看可用指令`;
         }
