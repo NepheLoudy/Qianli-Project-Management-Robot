@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const config = require('../config');
 const { requestAPI } = require('../feishu/client');
 
@@ -58,7 +60,69 @@ function parseUserGroups(value) {
   return map;
 }
 
-const manualGroups = parseUserGroups(process.env.PM_USER_GROUPS);
+// 手动映射来源（2026-12-18 热改迭代）：优先 PM_USER_MAP_FILE（JSON 文件，定制窗口
+// POST 写入即时生效），回落 env PM_USER_GROUPS（启动时定格）；两者并存时文件优先。
+// 文件格式：{ "姓名或open_id": "组别名", ... }（JSON 对象；env 是逗号分隔串——窗口写
+// 文件时做同款转换）。改动即清 memberGroupsCache，钉行下轮播报生效。
+const PM_USER_MAP_FILE = process.env.PM_USER_MAP_FILE
+  || path.join(__dirname, '..', '..', 'pm-user-map.local.json');
+
+let manualGroups = parseUserGroups(process.env.PM_USER_GROUPS);
+let manualGroupsSource = process.env.PM_USER_GROUPS ? 'env' : 'empty';
+
+function loadManualGroupsFromFile() {
+  try {
+    if (!fs.existsSync(PM_USER_MAP_FILE)) return null;
+    const data = JSON.parse(fs.readFileSync(PM_USER_MAP_FILE, 'utf-8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      console.warn('[成员归属] PM_USER_MAP_FILE 内容不是对象，忽略');
+      return null;
+    }
+    const map = new Map();
+    for (const [k, v] of Object.entries(data)) {
+      const key = String(k || '').trim();
+      const val = String(v || '').trim();
+      if (key && val) map.set(key, val);
+    }
+    return map;
+  } catch (err) {
+    console.warn('[成员归属] 读取手动映射文件失败（沿用现有映射）:', err.message);
+    return null;
+  }
+}
+
+function reloadManualGroups(reason) {
+  const fromFile = loadManualGroupsFromFile();
+  if (fromFile) {
+    manualGroups = fromFile;
+    manualGroupsSource = 'file';
+  } else if (!fs.existsSync(PM_USER_MAP_FILE) && manualGroupsSource === 'file') {
+    // 文件被删：回落 env（避免钉行残留）
+    manualGroups = parseUserGroups(process.env.PM_USER_GROUPS);
+    manualGroupsSource = process.env.PM_USER_GROUPS ? 'env' : 'empty';
+  }
+  // 钉行变更后清成员缓存（部门缓存不动——部门名没变）
+  memberGroupsCache.clear();
+  console.log(`[成员归属] 手动映射已重载（${reason}，来源=${manualGroupsSource}，条数=${manualGroups.size}）`);
+}
+
+// 启动时尝试从文件接管（文件存在即优先）
+
+// 文件监听（编辑器原子替换场景 fs.watch 可能丢事件，走轮询兜底 30s）
+try {
+  const watcher = fs.watch(path.dirname(PM_USER_MAP_FILE), (eventType, filename) => {
+    if (filename && filename === path.basename(PM_USER_MAP_FILE)) {
+      reloadManualGroups('文件变更');
+    }
+  });
+  watcher.unref(); // 不阻止进程退出（桩测试 require 后要能自然结束）
+} catch (err) {
+  console.warn('[成员归属] 文件监听不可用（仅支持重启更新）:', err.message);
+}
+setInterval(() => {
+  if (fs.existsSync(PM_USER_MAP_FILE)) reloadManualGroups('轮询兜底');
+}, 30 * 1000).unref();
+
 const userDeptCache = new Map();
 const deptNameCache = new Map();
 
@@ -138,6 +202,9 @@ async function resolveMemberGroups(person) {
  * PM_USER_GROUPS 命中不经过通讯录，缓存无时效问题（.env 改动本就需重启）。
  */
 const memberGroupsCache = new Map(); // id → { groups, at }
+
+// 启动时尝试从文件接管（文件存在即优先；须在 memberGroupsCache 定义后——reload 会清缓存）
+if (fs.existsSync(PM_USER_MAP_FILE)) reloadManualGroups('启动');
 const MEMBER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 async function memberGroupsOf(person) {
@@ -150,6 +217,38 @@ async function memberGroupsOf(person) {
   if (!startedHealthy) return groups;
   memberGroupsCache.set(person.id, { groups, at: Date.now() });
   return groups;
+}
+
+// —— 定制窗口读写（2026-12-18 热改迭代）——
+const KNOWN_GROUP_VALUES = [...KNOWN_GROUPS];
+
+function getManualMap() {
+  return {
+    source: manualGroupsSource,
+    file: PM_USER_MAP_FILE,
+    fileExists: fs.existsSync(PM_USER_MAP_FILE),
+    entries: Object.fromEntries(manualGroups),
+    count: manualGroups.size,
+    knownGroups: KNOWN_GROUP_VALUES,
+  };
+}
+
+function writeManualMap(map) {
+  // 校验值必须是标准组别（归一化容错：「硬件梯队」这类输入自动归一）
+  const out = {};
+  for (const [k, v] of Object.entries(map || {})) {
+    const key = String(k || '').trim();
+    const val = normalizeGroupName(String(v || '').trim());
+    if (!key || !val) continue;
+    if (!KNOWN_GROUPS.has(val)) {
+      throw new Error(`非法组别名「${v}」（合法值：${KNOWN_GROUP_VALUES.join('/')}；系统会先做归一化容错）`);
+    }
+    out[key] = val;
+  }
+  fs.mkdirSync(path.dirname(PM_USER_MAP_FILE), { recursive: true });
+  fs.writeFileSync(PM_USER_MAP_FILE, JSON.stringify(out, null, 2));
+  reloadManualGroups('窗口写入');
+  return getManualMap();
 }
 
 // 缓存清除（桩测试/运维用）
@@ -187,5 +286,8 @@ module.exports = {
   resolveMemberGroups,
   memberGroupsOf,
   filterMembersByGroups,
+  getManualMap,
+  writeManualMap,
+  PM_USER_MAP_FILE,
   clearCaches,
 };

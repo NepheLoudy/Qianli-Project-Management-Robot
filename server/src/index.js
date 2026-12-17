@@ -11,6 +11,7 @@ const lotteryService = require('./services/lotteryService');
 const ddlConfirmService = require('./services/ddlConfirmService');
 const workloadService = require('./services/workloadService');
 const priorityService = require('./services/priorityService');
+const groupMembershipService = require('./services/groupMembershipService');
 const { requireApiToken } = require('./auth');
 const { startEventSubscription, handleMessageEvent } = require('./feishu/eventSubscription');
 
@@ -281,6 +282,26 @@ app.get('/api/autoreplies/mention-config', (req, res) => {
   } catch (err) {
     console.error('获取@触发回答表失败:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// 定制窗口：硬件/电控手动钉行映射（PM_USER_MAP_FILE，2026-12-18 热改迭代）。
+// GET 全景只读（含来源/条数）；POST 写文件+即时生效（fs.watch+轮询双保险重载，
+// 成员缓存随重载清空——下轮播报按新钉行归属）。env PM_USER_GROUPS 仍是启动兜底，
+// 文件存在即优先。组别合法值：硬件组/电控组/机械组/视觉组/宣运组/管理层。
+app.get('/api/hub/user-map', (req, res) => {
+  res.json(groupMembershipService.getManualMap());
+});
+
+app.post('/api/hub/user-map', requireApiToken, (req, res) => {
+  try {
+    const { map } = req.body || {};
+    if (!map || typeof map !== 'object' || Array.isArray(map)) {
+      return res.status(400).json({ error: 'body 需为 { map: { 姓名/open_id: 组别名, ... } }' });
+    }
+    res.json({ ok: true, result: groupMembershipService.writeManualMap(map) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
   }
 });
 
