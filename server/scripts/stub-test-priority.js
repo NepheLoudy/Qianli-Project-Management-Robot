@@ -260,6 +260,18 @@ function mk(over = {}) {
     ok(joined.includes('📁 **飞镖组 - 镖架**'), 'H2 父行保留「组 - 名」全称');
     ok(joined.includes('**飞镖供弹**') && !joined.includes('**飞镖组 - 飞镖供弹**'), 'H3 子行只留项目名（组名不重复、无组前缀）');
     ok(joined.includes('已逾期') && joined.includes('截止 2023-11-13'), 'H5 截止日期并入首行');
+    // ageDays 用真实时钟（getDDLForBroadcastWithHierarchy 内部 dayjs()），桩 NOW=2023 固定时刻差值大——断言只验形态
+    ok(/立项 [0-9]+ 天/.test(joined), 'H8 立项年龄角标出现（≥14 天显示，值随真实时钟）');
+    // 新立项项目（5 天）不显示角标
+    const young = [
+      mk({ id: 'young', name: '新生项目', category: '飞镖组', ddl: d(-2), priority: 'medium', owner: 'ou_a', ownerName: '陈夏菲', raw: { contributers: [{ id: 'ou_a', name: '陈夏菲' }] } }),
+    ];
+    // ageDays 用真实时钟——桩 NOW 固定 2023 无法造 <14 天，改用「现在往前 5 天」
+    young[0].createdAt = Date.now() - 5 * 86400000;
+    const d2 = await realProjectService.getDDLForBroadcastWithHierarchy('contributers', young.map(p => ({ ...p })));
+    const lines2 = [];
+    d2.overdue.forEach(root => { lines2.push(...renderNodeCollect(root)); });
+    ok(!lines2.join('\n').includes('立项 '), 'H9 新立项 <14 天不显示角标');
   }
   {
     // 栏内排序：两件逾期——分数高的（名下 2 件迫近）排前

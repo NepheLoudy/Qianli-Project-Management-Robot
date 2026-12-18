@@ -276,10 +276,14 @@ async function getDDLForBroadcastWithHierarchy(filter = 'all', preloadedProjects
 
   const allProjects = projects.map(p => {
     const daysLeft = dayjs(p.ddl).diff(now, 'day');
+    // 立项年龄（2026-12-18 迭代 C：DDL 卡「立项 N 天」角标——aging 入算的可视化呈现；
+    // createdAt 缺失视为 null 不显示）
+    const ageDays = p.createdAt ? Math.max(0, Math.floor((now.valueOf() - Number(p.createdAt)) / 86400000)) : null;
     return {
       ...p,
       daysLeft,
       ddlFormatted: dayjs(p.ddl).format('YYYY-MM-DD'),
+      ageDays,
     };
   });
 

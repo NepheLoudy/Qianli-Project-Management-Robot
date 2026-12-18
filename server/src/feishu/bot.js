@@ -169,7 +169,7 @@ function groupLabel(category) {
 }
 
 function renderTreeNode(node, mentionField, categoryInfo, ancestors = [], isLast = true) {
-  const { level, name, category, status, isQualified, daysLeft, ddlCategory, ddlFormatted, children, hasChildren, zombieParent } = node;
+  const { level, name, category, status, isQualified, daysLeft, ddlCategory, ddlFormatted, ageDays, children, hasChildren, zombieParent } = node;
 
   const prefix = buildTreePrefix(level, isLast, ancestors);
 
@@ -206,8 +206,10 @@ function renderTreeNode(node, mentionField, categoryInfo, ancestors = [], isLast
     }
     // 截止日期贴在同一行；优先级不播报（2026-12-03：改为项目表自动维护，卡片省版面）
     const dueText = ddlFormatted ? ` · 截止 ${ddlFormatted}` : '';
+    // 立项年龄角标（2026-12-18 迭代 C）：≥14 天才显示（太新没信息量），aging 入算可视化
+    const ageText = (typeof ageDays === 'number' && ageDays >= 14) ? ` · 立项 ${ageDays} 天` : '';
     const checkbox = daysLeft < 0 ? '🔴' : daysLeft <= 2 ? '🟠' : '🟢';
-    line = `${prefix}${checkbox} ${personDisplay} ${title} - ${statusText}${dueText}`;
+    line = `${prefix}${checkbox} ${personDisplay} ${title} - ${statusText}${dueText}${ageText}`;
   } else {
     line = `${prefix}${title}`;
   }
