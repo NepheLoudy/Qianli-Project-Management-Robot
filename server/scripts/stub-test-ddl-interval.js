@@ -49,6 +49,15 @@ const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); retur
   ok(skip('2026/12/29', 3, noon(2027, 1, 1)) === false, 'intervalDays=3：差 3 天 → 放行');
   ok(skip('2026/12/29', undefined, noon(2026, 12, 30)) === false, 'intervalDays 缺失 → 不拦');
 
+  console.log('== stub-test-ddl-interval · nextBroadcastMoment（下次真实播报时点，v150） ==');
+  const nbm = cronMod.nextBroadcastMoment;
+  const sameMoment = (d, y, m, day, hh, mm) => d.getTime() === new Date(y, m - 1, day, hh, mm, 0, 0).getTime();
+  ok(sameMoment(nbm('2026/12/29', 2, '0 5 12 * * *', new Date(2026, 11, 29, 12, 10)), 2026, 12, 31, 12, 5), '当天已播过 → 顺延跳过 12/30，下次 12/31 12:05');
+  ok(sameMoment(nbm('2026/12/27', 2, '0 5 12 * * *', new Date(2026, 11, 29, 12, 0)), 2026, 12, 29, 12, 5), '间隔已满且未到今日时点 → 今天 12:05');
+  ok(sameMoment(nbm('2026/12/28', 2, '0 5 12 * * *', new Date(2026, 11, 28, 13, 0)), 2026, 12, 30, 12, 5), '当天已播 → 次日候选被闸门跳过 → 顺延到 12/30');
+  ok(sameMoment(nbm(null, 2, '0 5 12 * * *', new Date(2026, 11, 29, 12, 10)), 2026, 12, 30, 12, 5), '无记录 → 下一个 12:05（不拦）');
+  ok(sameMoment(nbm('2026/12/29', 1, '0 5 12 * * *', new Date(2026, 11, 29, 12, 10)), 2026, 12, 30, 12, 5), 'intervalDays=1 → 次日正常');
+
   console.log('== stub-test-ddl-interval · config.cron.intervalDays（默认 2 + env 可配） ==');
   const configPath = require.resolve(path.join(SERVER_ROOT, 'src', 'config.js'));
   const loadCronConfig = () => { delete require.cache[configPath]; return require(configPath).cron; };

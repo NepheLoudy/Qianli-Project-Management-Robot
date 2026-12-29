@@ -460,7 +460,7 @@ node push.js "提交说明"
 
 ## 定时任务
 
-- **DDL 播报**：默认**每两天一次**（`DDL_BROADCAST_INTERVAL_DAYS`，默认 2，=1 恢复每天；2026-12-29 曼波定）12:05 执行（2026-09-19 起，与 duty-bot 12:00 值日播报错峰；可通过 `CRON_SCHEDULE` 配置，时区 Asia/Shanghai）——cron 每日触发，触发时若距上次成功播报的日历日差不足间隔天数（按 `lastBroadcastDate`）则跳过；人工 `/test-ddl`、`/api/bot/test-broadcast` 不受此闸门限制
+- **DDL 播报**：默认**每两天一次**（`DDL_BROADCAST_INTERVAL_DAYS`，默认 2，=1 恢复每天；2026-12-29 曼波定）12:05 执行（2026-09-19 起，与 duty-bot 12:00 值日播报错峰；可通过 `CRON_SCHEDULE` 配置，时区 Asia/Shanghai）——cron 每日触发，触发时若距上次成功播报的日历日差不足间隔天数（按 `lastBroadcastDate`）则跳过；人工 `/test-ddl`、`/api/bot/test-broadcast` 不受此闸门限制；`cron-status` 的 `nextExecution` 与启动日志「下次播报时间」按间隔闸门顺延到真实播报时点（2026-12-29 v150）
 - **负责人群整合播报**：每天 10:00 独立执行（2026-10-13 拆分；`LEADER_CRON_SCHEDULE` 可配）——逾期+临期跨群汇总卡先于各群常规卡送达；同样过晚间静默闸门，独立当日标记（`lastLeaderBroadcastDate`），与主播报互不阻塞
 - **失败重试**：限频错误（11232/TooManyRequest）与瞬时网络错误（超时/断连/自签证书劫持/DNS 失败，2026-09-21 v103 起）同走退避重试，最多 3 次（30s/60s），全程留在白天窗口不触晚间静默；已送达群跨重试去重（`deliveredGroups`），不会重复播报；全部失败当日可用 `/api/bot/test-broadcast` 或各群 `/test-ddl` 补发（负责人群卡对应 `/api/bot/test-leader-broadcast`）
 

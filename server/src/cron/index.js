@@ -452,7 +452,7 @@ function startCronJobs() {
     console.log(`[定时任务] 优先级自动重算已启动，调度规则: ${config.priority.schedule} (Asia/Shanghai)`);
   }
   console.log(`[定时任务] 当前时间: ${new Date().toLocaleString('zh-CN')}`);
-  console.log(`[定时任务] 下次执行时间: 主播报 ${getNextExecutionTime(config.cron.schedule)} / 负责人整合 ${getNextExecutionTime(config.cron.leaderSchedule)}`);
+  console.log(`[定时任务] 下次播报时间（已计入间隔闸门）: 主播报 ${nextBroadcastMoment(lastBroadcastDate, config.cron.intervalDays, config.cron.schedule).toLocaleString('zh-CN')} / 负责人整合 ${getNextExecutionTime(config.cron.leaderSchedule)}`);
 
   // 晚间静默：注册积压任务的冲刷执行器，并按启动时点调度积压补跑（有积压才调度）
   quietHours.registerTask('ddl_broadcast', runDDLBroadcast);
@@ -482,13 +482,32 @@ function getNextExecutionTime(schedule) {
   }
 }
 
+/**
+ * 下一次真正会播报的 DDL 时刻（2026-12-29 v150）：在「每日 schedule 时点」基础上叠加
+ * 「两天一次」间隔闸门——候选触发时点若会被 shouldSkipByBroadcastInterval 跳过，则逐日
+ * 顺延到第一个会放行的时点（上限 31 天防御）。cron-status 的 nextExecution 与启动日志共用，
+ * 避免「下次执行 12/30」这种会被跳过、误导排障的显示。
+ */
+function nextBroadcastMoment(lastDateStr, intervalDays, schedule, now = new Date()) {
+  const [second, minute, hour] = String(schedule).split(' ');
+  const next = new Date(now);
+  next.setHours(parseInt(hour, 10) || 0, parseInt(minute, 10) || 0, parseInt(second, 10) || 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  let guard = 0;
+  while (shouldSkipByBroadcastInterval(lastDateStr, intervalDays, next) && guard < 31) {
+    next.setDate(next.getDate() + 1);
+    guard++;
+  }
+  return next;
+}
+
 function getCronStatus() {
   return {
     running: !!ddlTask,
     schedule: config.cron.schedule,
     intervalDays: config.cron.intervalDays,
     lastBroadcastDate,
-    nextExecution: getNextExecutionTime(config.cron.schedule),
+    nextExecution: nextBroadcastMoment(lastBroadcastDate, config.cron.intervalDays, config.cron.schedule).toLocaleString('zh-CN'),
     leader: {
       running: !!leaderTask,
       schedule: config.cron.leaderSchedule,
@@ -518,4 +537,5 @@ module.exports = {
   isFrequencyLimitError,
   isTransientNetworkError,
   shouldSkipByBroadcastInterval,
+  nextBroadcastMoment,
 };
