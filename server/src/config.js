@@ -127,6 +127,14 @@ module.exports = {
     // 负责人群整合卡独立调度（2026-10-13 拆分）：默认 10:00，赶在各群 12:05 常规卡之前
     // 让负责人先看到逾期+临期升级事项（曼波 2026-10-13 需求：逾期汇总提前到 10 点）
     leaderSchedule: process.env.LEADER_CRON_SCHEDULE || '0 0 10 * * *',
+    // DDL 主播报最小间隔天数（2026-12-29 曼波定：ddl播报改为两天一次）：cron 仍每日
+    // 按 schedule 触发，触发时若距上次成功播报不足 intervalDays 天则跳过——不用 cron
+    // 日字段步进（*/2 在 31 天月的 31→1 连发两天、月边界不稳）。人工 /test-ddl 不受限
+    intervalDays: (() => {
+      const raw = process.env.DDL_BROADCAST_INTERVAL_DAYS;
+      const n = raw === undefined || raw === '' ? NaN : Number(raw);
+      return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 2;
+    })(),
   },
   ddl: {
     alertDays: parseInt(process.env.DDL_ALERT_DAYS || '2', 10),

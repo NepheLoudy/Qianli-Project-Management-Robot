@@ -13,7 +13,7 @@
 - DDL 倒计时显示，临近 DDL 高亮提醒
 
 ### 2. 群机器人 DDL 播报（4 群分组 + 负责人群整合）
-- 每天 12:05 自动播报 DDL 情况（2026-09-19 起，与 duty-bot 12:00 值日播报错峰防 bitable 限频）
+- **每两天一次**（2026-12-29 曼波定；`DDL_BROADCAST_INTERVAL_DAYS` 可配，默认 2，=1 恢复每天）12:05 自动播报 DDL 情况（2026-09-19 起 12:05 与 duty-bot 12:00 值日播报错峰防 bitable 限频）
 - **播报群对应人员字段**：owner 群 / dkyj 组（电控）/ **hw 组（硬件，2026-12-17 拆群新增）** / sj 组 / xy 组——dkyj 与 hw 共享 dkyjcontributers 字段，按成员部门过滤（groupMembershipService 双重兜底：PM_USER_GROUPS → 通讯录部门归一化 → 解析不出兜底归电控老群）
 - 每个群只播报「对应人员字段有人的项目」，避免重复通知
 - **负责人群整合播报（2026-09-22 起；2026-10-13 拆为独立 10:00 定时）**：每天 **10:00**（`LEADER_CRON_SCHEDULE`，先于 12:05 各群常规卡）把**逾期 + 临期（`DDL_ALERT_DAYS` 内）**跨播报群汇总（各人员字段并集，不分群口径）在负责人群播一遍，卡头 **@ 指定负责人**（`LEADER_MENTION_OPEN_ID/MENTION_NAME`，现=贺韵洁，open_id 已过通讯录核验；2026-12-01 人事变动接替章子赫）；只含逾期/临期两栏（周概览/工单分栏/语录不上此卡），两栏全空当日不发送；与主播报**各自独立当日标记**（互不阻塞互不去重），失败重试同主播报口径（限频+瞬时网络退避）
@@ -81,7 +81,7 @@
 - **多项目定向回复（2026-09-21 起）**：同一人多个项目同时逾期时，回复「编号+是/否」定向确认（如 `2 是`、`1 还没`，支持 `2是`/`2：是`/`#2 是` 形态）；私聊裸回「是/否」且有多条待确认时**不再猜最近一条**，改为回编号清单引导定向；单项目裸回复行为不变；编号不存在时提示当前清单
 - @提及文本通过富文本（post）渲染，确保正常显示无乱码
 - **问询走私聊**：DDL 播报后向 owner 私聊发确认消息，回复也在私聊里识别（v51 起群聊问询已下线）
-- 待确认记录 **12 小时**时效（`DDL_CONFIRM_WINDOW_HOURS` 可配）过期清除；超时未回复项目保持原状态，次日 12:05 播报重新询问
+- 待确认记录 **12 小时**时效（`DDL_CONFIRM_WINDOW_HOURS` 可配）过期清除；超时未回复项目保持原状态，下次 DDL 播报（默认两天一次 12:05）重新询问
 
 ### 7. 每日随机语录
 - DDL 播报卡片末尾添加语录栏目
@@ -337,6 +337,8 @@ PORT=3000
 
 # 定时任务（默认每天 12:05——与 duty-bot 12:00 看板播报错峰防 bitable 限频）
 CRON_SCHEDULE=0 5 12 * * *
+# DDL 主播报间隔天数（2026-12-29 起两天一次；cron 每日触发，不足间隔跳过；=1 回到每天）
+DDL_BROADCAST_INTERVAL_DAYS=2
 # 负责人群「逾期+临期」整合卡（独立定时，默认每天 10:00，先于各群常规卡）
 LEADER_CRON_SCHEDULE=0 0 10 * * *
 
@@ -458,7 +460,7 @@ node push.js "提交说明"
 
 ## 定时任务
 
-- **DDL 播报**：每天 12:05 执行（2026-09-19 起，与 duty-bot 12:00 值日播报错峰；可通过 `CRON_SCHEDULE` 配置，时区 Asia/Shanghai）
+- **DDL 播报**：默认**每两天一次**（`DDL_BROADCAST_INTERVAL_DAYS`，默认 2，=1 恢复每天；2026-12-29 曼波定）12:05 执行（2026-09-19 起，与 duty-bot 12:00 值日播报错峰；可通过 `CRON_SCHEDULE` 配置，时区 Asia/Shanghai）——cron 每日触发，触发时若距上次成功播报的日历日差不足间隔天数（按 `lastBroadcastDate`）则跳过；人工 `/test-ddl`、`/api/bot/test-broadcast` 不受此闸门限制
 - **负责人群整合播报**：每天 10:00 独立执行（2026-10-13 拆分；`LEADER_CRON_SCHEDULE` 可配）——逾期+临期跨群汇总卡先于各群常规卡送达；同样过晚间静默闸门，独立当日标记（`lastLeaderBroadcastDate`），与主播报互不阻塞
 - **失败重试**：限频错误（11232/TooManyRequest）与瞬时网络错误（超时/断连/自签证书劫持/DNS 失败，2026-09-21 v103 起）同走退避重试，最多 3 次（30s/60s），全程留在白天窗口不触晚间静默；已送达群跨重试去重（`deliveredGroups`），不会重复播报；全部失败当日可用 `/api/bot/test-broadcast` 或各群 `/test-ddl` 补发（负责人群卡对应 `/api/bot/test-leader-broadcast`）
 
@@ -490,8 +492,9 @@ node server/scripts/stub-test-unconfirmed-threshold.js  # unconfirmed 阈值单�
 node server/scripts/stub-test-plaza-env.js   # plaza 配置纯 env fail-closed（2026-11-25 审查批）
 node server/scripts/stub-test-priority.js   # 项目优先级自动评估（时效/挤压度/卡点边界·滞回升降档·人工锁定 7 天·首轮接管只升不降·写表失败降级·卡片不再播优先级+子行去组名前缀+栏内按分排序·立项时间 aging A 分量+无 DDL 30 天兜底+同分立项早者排前——2026-12-03/2026-12-17）
 node server/scripts/stub-test-group-split.js # 硬件/电控拆群成员归属过滤（双重兜底链/拆分过滤/播报归属端到端——2026-12-17）
+node server/scripts/stub-test-ddl-interval.js # DDL 播报两天一次间隔闸门（纯函数/配置 env/定时触发接线三组断言——2026-12-29）
 ```
-十七套（push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
+十八套（push 闸门 `readdirSync` 自动发现全部桩）。`npm run push` 部署前自动跑（测试不过不部署，`SKIP_TESTS=1` 可跳过）；新增行为须带新断言。
 
 ### 注意事项
 1. 确保飞书应用已开通相应权限

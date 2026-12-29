@@ -79,6 +79,24 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+/**
+ * DDL 主播报「两天一次」间隔闸门（2026-12-29 曼波定）：距上次成功播报的日历日差
+ * < intervalDays 时跳过本次定时触发。lastBroadcastDate 是 toLocaleDateString('zh-CN')
+ * 的 'YYYY/M/D' 形态（与写标记同源）；无记录/格式异常不拦（首跑正常播）。按本地日历
+ * 日差计算，跨月/跨年安全——这也是不用 cron 日字段「隔 2 天」步进（月末 31→1 不稳）的原因。
+ * 只作用于定时触发；人工 /test-ddl 与 /api/bot/test-broadcast 不受此闸门限制。
+ */
+function shouldSkipByBroadcastInterval(lastDateStr, intervalDays, now = new Date()) {
+  if (!lastDateStr) return false;
+  const interval = Number(intervalDays);
+  if (!Number.isFinite(interval) || interval <= 1) return false;
+  const m = String(lastDateStr).match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+  if (!m) return false;
+  const last = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((today.getTime() - last.getTime()) / 86400000) < interval;
+}
+
 function countQualified(nodes) {
   let count = 0;
   nodes.forEach(node => {
@@ -403,6 +421,11 @@ function startCronJobs() {
 
   ddlTask = cron.schedule(config.cron.schedule, () => {
     console.log('[定时任务] 触发DDL播报');
+    // 两天一次间隔闸门（2026-12-29 曼波定）：距上次成功播报不足 N 天则跳过本次定时触发
+    if (shouldSkipByBroadcastInterval(lastBroadcastDate, config.cron.intervalDays)) {
+      console.log(`[DDL播报] 距上次播报（${lastBroadcastDate}）不足 ${config.cron.intervalDays} 天，本次跳过（两天一次间隔）`);
+      return;
+    }
     // 晚间静默：触发落在播报静默窗口（默认 02:00–09:00）内时登记积压，
     // 窗口结束整点重跑整个播报任务（含逾期确认私聊，以补发时刻数据重查）
     quietHours.gateTask('ddl_broadcast', quietHours.shanghaiStamp(), runDDLBroadcast, 'DDL播报').catch(err => {
@@ -423,7 +446,7 @@ function startCronJobs() {
     timezone: 'Asia/Shanghai',
   });
 
-  console.log(`[定时任务] DDL播报已启动，调度规则: ${config.cron.schedule} (Asia/Shanghai)`);
+  console.log(`[定时任务] DDL播报已启动，调度规则: ${config.cron.schedule} (Asia/Shanghai)，间隔 ${config.cron.intervalDays} 天一次`);
   console.log(`[定时任务] 负责人整合播报已启动，调度规则: ${config.cron.leaderSchedule} (Asia/Shanghai)`);
   if (config.priority.enabled) {
     console.log(`[定时任务] 优先级自动重算已启动，调度规则: ${config.priority.schedule} (Asia/Shanghai)`);
@@ -463,6 +486,8 @@ function getCronStatus() {
   return {
     running: !!ddlTask,
     schedule: config.cron.schedule,
+    intervalDays: config.cron.intervalDays,
+    lastBroadcastDate,
     nextExecution: getNextExecutionTime(config.cron.schedule),
     leader: {
       running: !!leaderTask,
@@ -492,4 +517,5 @@ module.exports = {
   getCronStatus,
   isFrequencyLimitError,
   isTransientNetworkError,
+  shouldSkipByBroadcastInterval,
 };
